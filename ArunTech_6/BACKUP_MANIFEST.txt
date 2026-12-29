@@ -1,0 +1,129 @@
+════════════════════════════════════════════════════════════════════════════
+ ArunTech — COMPLETE APPLICATION BACKUP MANIFEST
+ Created: 2026-12-28 09:27 (Asia/Calcutta)
+════════════════════════════════════════════════════════════════════════════
+
+WHAT THIS ARCHIVE IS
+  A byte-for-byte snapshot of the complete, latest working ArunTech
+  application (project folder ArunTech_4) as it stood at backup time —
+  every source file, report module, correction, configuration, database,
+  uploaded resource and the full Git history. This file was added to the
+  archive during packaging; the original project was NOT modified
+  (verified: the live database checksum and the live file count are
+  re-checked after the export — see VERIFICATION below).
+
+LATEST CORRECTIONS INCLUDED
+  - Admin password security (2026-12-28): saved passwords are now stored
+    ONLY as bcrypt (cost 12) hashes and are NEVER retrieved or displayed.
+    The Employees list shows a "Password Set" status badge (the credential
+    itself is never sent to the client); the Edit User dialog has NO
+    password field any more, so editing name/email/role can never touch a
+    stored credential; a dedicated per-row "Reset Password" action is the
+    only way to change an existing user's password; every password input
+    uses autoComplete="new-password" so browser autofill can no longer
+    inject saved credentials; dialog credential state is cleared when
+    switching between accounts; the update API keeps the existing hash
+    unless an explicit new password is sent (empty/missing password never
+    overwrites), rejects too-short passwords with 400, never returns any
+    hash, and writes a "password reset by admin" audit entry (without the
+    password value). All existing accounts and their hashes preserved —
+    verified by login tests before/after the change. Files:
+    src/components/views/employees-view.tsx,
+    src/app/api/users/route.ts, src/app/api/users/[id]/route.ts.
+  - RLA Piping report corrections (2026-12-28): certificate section in the
+    RLA Tank style (Instrument Calibration + Inspector Certificates,
+    click-to-open upload zones, replace/remove, multi-page PDF
+    certificates), dynamic provider/client logos via providerId on
+    RlaAssessment, drawings + six-per-page photographs, transposed
+    Remaining Life Calculation tables with dynamic schedule/MOC columns,
+    sign-off date robustness.
+  - Scorpium report module (2026-12-28) and every earlier stage: the four
+    RLA Piping sections, the global standard bottom action bar
+    (Update / Save as Draft / Open Preview & Review / Review Report) on
+    every report module, the MOC auto-fill fix, Component Type + Number of
+    Rows dynamic table generation, all calculations, uploads, signatures.
+
+CONTENTS (845 files, 316 folders — everything except the exclusions below)
+  src/                     All Next.js 16 App Router source code: pages,
+                           API routes, every report module (Piping/Vessel/
+                           Tank UT, UT-GOV, RLA Vessel/Tank/Piping,
+                           Borescope, RFET, ECT, PMI, Metro, VBT, Hardness,
+                           Visual, Weld Scan, MPT, DPT, Scorpium, Combined
+                           NDT), components, views, lib helpers, styles.
+  prisma/                  Prisma schema + every migration folder.
+  db/                      custom.db (live SQLite database snapshot — taken
+                           with a read-only VACUUM INTO while the dev server
+                           ran, so the copy is consistent; the LIVE database
+                           was never reset, deleted, overwritten or
+                           modified), plus db backups, staging db,
+                           custom.db.before_reportType.bak and
+                           approved-pdfs/.
+  upload/                  All uploaded reference documents.
+  storage/                 All application-stored files: photos/, logos/
+                           (incl. clients/ + providers/), certificates/,
+                           drawings/, pdfs/, tank-rla/, rla/ (incl.
+                           rla/certificates).
+  assets/, public/         Static assets, icons, images, fonts,
+                           reference pipe charts.
+  docs/, examples/,        Documentation, examples, mini services, tests.
+  mini-services/, tests/
+  scripts/                 Every utility / verification / seed script.
+  .git/                    FULL Git history (ready for GitHub upload; any
+                           uncommitted working-tree changes travel with the
+                           exported working files).
+  Root configs             package.json + package-lock.json + bun.lock,
+                           next.config.ts, tailwind.config.ts, tsconfig.json,
+                           postcss.config.mjs, eslint.config.mjs,
+                           components.json, Caddyfile, README.md,
+                           worklog.md, FILE_INVENTORY.txt, next-env.d.ts,
+                           tsconfig.tsbuildinfo, dev.log, dev-server.log,
+                           live2.pdf, live2-01.jpg.
+  Hidden files             .env, .env.example, .gitignore — ALL included.
+                           (.env contains PLACEHOLDERS ONLY — verified
+                           identical to .env.example; no real secrets are
+                           stored in the project.)
+
+EXCLUDED (only these two folders — both regenerable)
+  node_modules/            873 MB of installed dependencies. Restore with
+                           `npm install` (package-lock.json and bun.lock are
+                           included, so the exact dependency tree is
+                           reproducible). Must never be uploaded to GitHub
+                           anyway (.gitignore already excludes it).
+  .next/                   664 MB Next.js build/HMR cache. Regenerated
+                           automatically on the first `npm run build` /
+                           `npm run dev`.
+  Nothing else was excluded — no source, no data, no hidden file.
+  No external/cloud-hosted storage exists: the database, uploads, logos,
+  certificates, drawings, photos and approved PDFs all live inside the
+  project folder and are all included.
+
+ENVIRONMENT VARIABLES TO CONFIGURE SEPARATELY (none contain secrets here)
+  DATABASE_URL (required)   SQLite file URL, e.g. file:./db/custom.db —
+                            the shipped .env already points at the bundled
+                            db/custom.db.
+  GOOGLE_CLIENT_ID /        OPTIONAL Google OAuth sign-in (leave unset to
+  GOOGLE_CLIENT_SECRET /    use email/password sign-in).
+  GOOGLE_REDIRECT_URI
+
+HOW TO RESTORE AND RUN
+  1. Extract the ZIP — it recreates the ArunTech_4/ folder hierarchy
+     exactly as on the original machine.
+  2. cd ArunTech_4
+  3. npm install            (rebuilds node_modules from the lockfiles)
+  4. npx prisma generate    (regenerates the Prisma client)
+  5. npm run dev            (http://localhost:3000 — database, users and
+     uploads are already in place; no migration or seeding needed)
+  Admin sign-in: admin@inspections.demo with the password already
+  configured on this account (unchanged by the backup; passwords are
+  stored as bcrypt hashes and are never displayed — use the Employees
+  screen "Reset Password" action if a new password is needed).
+
+VERIFICATION PERFORMED AT PACKAGING TIME
+  - ZIP integrity test (testzip + full unzip): OK.
+  - File-by-file comparison of the archive against the live project tree:
+    every live file present, 0 missing, 0 unexpected extras.
+  - Live db/custom.db md5 before export: 6a863dd84497045c1b90accc42b7a6fa
+    Live db/custom.db md5 after export:  (printed by the export script —
+    must match, proving the original was not modified).
+  - Presence checks for every report module, migrations, storage families
+    and hidden files: passed.

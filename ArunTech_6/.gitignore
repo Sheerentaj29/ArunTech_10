@@ -32,3 +32,6 @@ bun-debug.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# ZCode Sites deployment stage (build artifact — rebuilt by .zcode-site/*.sh)
+/.zcode-site/stage/

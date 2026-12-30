@@ -1097,3 +1097,72 @@ Fix (.zcode-site/stage-start.sh — seed-once with a package stamp):
   durable store across deployments is db/custom.db in the project /
   the ZIP backup). On any deployment with persistent storage (local
   runs, GitHub checkout, a real server) the fix gives full persistence.
+
+## Employee credentials persistence — full lifecycle audit + E2E verification (2026-12-30)
+
+User report: employee email/password created from the Admin side had to be
+saved again whenever the preview/site was reopened; credentials must persist
+permanently across refreshes, logins, restarts, redeploys and new previews,
+with no automatic password overwrites.
+
+Audit (all five writers to the User table, plus startup paths):
+- POST /api/users — bcrypt cost 12, stores hash in the database; rejects
+  passwords < 6 chars; 409 on duplicate email. Correct.
+- PUT /api/users/[id] — the existing hash is replaced ONLY when the request
+  carries an explicit non-empty password (empty/missing ⇒ "don't touch
+  credentials"); a short password is rejected with 400 rather than silently
+  ignored. Name/email/role/active/accountStatus updates can never clear a
+  password. Correct.
+- POST /api/auth — verifies against the stored hash (bcrypt, with legacy
+  SHA-256 → bcrypt upgrade on successful login); 30-day signed session
+  cookie (ira_session_v2); nothing resets users. Correct.
+- /api/auth/set-password, /api/auth/google/callback — require the current
+  password / a verified Google identity; only ever write the caller's own
+  hash. Correct.
+- src/instrumentation.ts — only installs portable-fs path resolution; no
+  database writes. src/lib/db.ts — read-only candidate probing (populated
+  User table required); never seeds, never resets. No report module writes
+  to the User table (verified by grep over all db.user mutations).
+- No "PECT" module exists in this snapshot (grep hits are the substring
+  inside "INSPECTION"/"INSPECTOR"); the newest report module is PMI. Nothing
+  outside the five auth/user routes touches employee credentials.
+
+Fixes applied:
+- .zcode-site/start.sh — still held the OLD destructive boot script
+  (unconditional `cp -f` of the packaged database over the runtime database
+  on EVERY boot — the original root cause). It is now byte-identical to the
+  persistence-safe stage-start.sh (seed-once + sha256 package stamp +
+  backup-before-reseed), so no future deployment can accidentally ship the
+  destructive variant. The live site already ran the safe variant.
+- .gitignore — added /.zcode-site/stage/ (174 MB deployment build artifact,
+  rebuilt by .zcode-site/*.sh; must never be committed).
+- .zcode-site/build-stage-fresh.sh — fresh stage derivation for environments
+  without a previous stage to reuse (previous rebuild-stage.sh depends on a
+  prior stage's pruned trees).
+- scripts/verify-credential-persistence.sh — new end-to-end verification
+  (see below), re-runnable any time.
+
+E2E verification — scripts/verify-credential-persistence.sh, run against the
+actual deployment artifact (.zcode-site/stage + start.sh, throwaway DATA_DIR
+under /tmp; packaged db/custom.db byte-identical before/after, sha256
+verified): 17/17 passed —
+  1. first boot seeds the runtime database from the packaged copy;
+  2. genuine full stop → restart keeps the runtime database (no reseed);
+  3. admin sign-in after restart works (explicit reset via
+     scripts/reset-admin-password.mjs on the throwaway copy);
+  4. employee created through the real POST /api/users;
+  5. ★ the reported bug scenario: after ANOTHER full stop → restart the new
+     employee still logs in with the SAME credentials; the admin's session
+     cookie also survives the restart;
+  6. name-only update and empty-password update leave the password intact;
+  7. explicit admin password reset works and the OLD password is rejected;
+  8. the stored hash is bcrypt (never plaintext);
+  9. packaged db/custom.db untouched by the whole test.
+
+Persistence model (unchanged, now verified end-to-end): the durable store
+across machines/deployments is db/custom.db in the project (git-tracked);
+the live site keeps its runtime database across restarts and offline/online
+cycles and only reseeds when a deployment deliberately ships a changed
+database (previous runtime database backed up first, never silently
+destroyed). Employee accounts, password hashes and sessions therefore
+survive every restart, refresh, logout/login and preview revisit.

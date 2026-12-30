@@ -39,6 +39,10 @@ import {
   loadEmbeddableImage,
   imageSize,
   fitInside,
+  TABLE_FONT_BOLD,
+  TABLE_FONT_REGULAR,
+  wrapPdfCellLines,
+  parseRt1Meta,
   // Shared rich-text engine (narrative sections) — the SAME layout and
   // drawing code the Piping / Vessel / Tank reports use for their rich-text
   // fields, so fonts, colours, highlights and justification behave
@@ -149,6 +153,26 @@ const FONT_SIZE_BODY = 12.5;
 const RICH_LINE_H = FONT_SIZE_BODY * 1.28;
 const USABLE_W = PAGE_W - 2 * MARGIN;
 
+// ── RLA Tank matched typography (pipeline-report.ts constants) — the RLA
+//    Piping report reproduces the Tank RLA heading scale, table font and
+//    table border palette exactly (first page to conclusion and the final
+//    certificate pages). ──
+/** Page-header / cover title — the Tank RLA title pattern with the piping
+ *  equipment ("Piping Remaining Life Assessment Report"). */
+const RLA_REPORT_TITLE_PIPING = "Piping Remaining Life Assessment Report";
+const FONT_SIZE_MAIN = 16;          // main section headings ("1. API 570 …")
+const FONT_SIZE_SUB = 14;           // subsection headings ("1.1 …")
+const TANK_TABLE_FONT = 13.5;       // every Tank-style bordered table
+const DPT_LINE_H = 15;              // Tank table line height
+const DPT_LABEL_BG = "#f1f4f9";     // Tank header/label cell fill
+const TABLE_OUTER_BORDER = "#374151";
+const TABLE_INNER_BORDER = "#9ca3af";
+// Shared page header band height (logo box 75 + 10 gap below) — every
+// portrait page starts its content below the Tank-style header band.
+const PAGE_HEADER_BAND_H = LOGO_BOX_H + 10;
+/** Content top on a portrait page that carries the page header. */
+const HEADER_CONTENT_TOP = MARGIN + PAGE_HEADER_BAND_H;
+
 // ── Table of Contents entries (collected during the first render pass) ──
 interface RlaTocEntry {
   num: string;   // "1", "2.1", "3.2.1", …
@@ -170,12 +194,12 @@ function tocPagesNeeded(entries: RlaTocEntry[]): number {
   const titleH = 60; // "TABLE OF CONTENTS" + rule + gap (first page only)
   const contHeaderH = 26; // "(continued)" header on follow-up pages
   let pages = 1;
-  let y = MARGIN + titleH;
+  let y = HEADER_CONTENT_TOP + titleH;
   for (const e of entries) {
     const h = TOC_ROW_H[e.level];
     if (y + h > CONTENT_BOTTOM) {
       pages += 1;
-      y = MARGIN + contHeaderH;
+      y = HEADER_CONTENT_TOP + contHeaderH;
     }
     y += h;
   }
@@ -193,6 +217,44 @@ function drawFooter(doc: Doc, pageNo: number) {
   const footerX = MARGIN + (PAGE_W - 2 * MARGIN - footerW) / 2;
   doc.text(footerText, footerX, PAGE_H - 18, { lineBreak: false });
   doc.fillColor("#000");
+}
+
+/** The Tank RLA page header band — reproduced exactly from the pipeline
+ *  report generator's drawPageHeader for the RLA family: the selected
+ *  PROVIDER's logo on the LEFT (placeholder box when none), the selected
+ *  CLIENT's logo on the RIGHT, and between them the centred company name
+ *  (blue), the "Remaining Life Assessment" equipment heading and the report
+ *  title. Returns the y where the page content starts. */
+function drawRlaPageHeader(
+  doc: Doc,
+  providerLogoPath: string | null,
+  providerName: string,
+  clientLogoPath: string | null,
+  clientName: string,
+  topY: number,
+): number {
+  const hPad = 5;
+  const centerX = MARGIN + LOGO_BOX_W + hPad;
+  const centerW = PAGE_W - 2 * MARGIN - 2 * (LOGO_BOX_W + hPad);
+  // Order per the Tank spec: company name, equipment heading, report title.
+  doc.font(FONT_BOLD).fontSize(REPORT_COMPANY_FONT_PT).fillColor(REPORT_COMPANY_BLUE);
+  doc.text(REPORT_COMPANY_NAME, centerX, topY + 12, { width: centerW, align: "center" });
+  doc.fillColor("#000");
+  doc.font(FONT_BOLD).fontSize(FONT_SIZE_SUB).fillColor("#1f2937");
+  doc.text("Remaining Life Assessment", centerX, topY + 31, { width: centerW, align: "center" });
+  doc.font(FONT_BOLD).fontSize(REPORT_TITLE_FONT_PT).fillColor("#000");
+  doc.text(RLA_REPORT_TITLE_PIPING, centerX, topY + 48, { width: centerW, align: "center" });
+  doc.fillColor("#000");
+  drawLogoInBox(
+    doc, providerLogoPath, MARGIN, topY, LOGO_BOX_W, LOGO_BOX_H,
+    `${providerName || "Provider"}\nProvider Logo`,
+  );
+  const clientShort = clientName.length > 28 ? clientName.slice(0, 28) : clientName;
+  drawLogoInBox(
+    doc, clientLogoPath, PAGE_W - MARGIN - LOGO_BOX_W, topY, LOGO_BOX_W, LOGO_BOX_H,
+    `${clientShort}\nClient Logo`,
+  );
+  return topY + PAGE_HEADER_BAND_H;
 }
 
 function registerFonts(doc: Doc) {
@@ -293,7 +355,9 @@ function drawTocPages(
       if (y + rowH > CONTENT_BOTTOM) break;
       const indent = TOC_INDENT[e.level];
       const labelX = MARGIN + indent;
-      const label = `${e.num}. ${e.title}`;
+      // Tank numbering shapes: main "N. Title" (dot), subs "N.x Title"
+      // (no trailing dot).
+      const label = e.level === 0 ? `${e.num}. ${e.title}` : `${e.num} ${e.title}`;
       const pageStr = String(e.page);
       const pageStrW = doc.widthOfString(pageStr);
       // Manual truncation keeps every entry on one line (drawing without
@@ -616,56 +680,43 @@ async function renderRlaReportPdf(
     clientLogoPath = candidate && existsSync(candidate) ? candidate : null;
   }
 
-  // ═══ PAGE 1 — COVER ═══
-  const topY = MARGIN;
-  const hPad = 5;
-  const centerX = MARGIN + LOGO_BOX_W + hPad;
-  const centerW = PAGE_W - 2 * MARGIN - 2 * (LOGO_BOX_W + hPad);
-  doc.font(FONT_BOLD).fontSize(REPORT_COMPANY_FONT_PT).fillColor(REPORT_COMPANY_BLUE);
-  doc.text(REPORT_COMPANY_NAME, centerX, topY + 16, { width: centerW, align: "center" });
-  doc.fillColor("#000");
-  doc.font(FONT_BOLD).fontSize(REPORT_TITLE_FONT_PT).fillColor("#000");
-  doc.text("Remaining Life Assessment Report", centerX, topY + 40, { width: centerW, align: "center" });
-  doc.fillColor("#000");
-  drawLogoInBox(doc, serviceLogoPath, MARGIN, topY, LOGO_BOX_W, LOGO_BOX_H, "Provider\nLogo");
-  drawLogoInBox(doc, clientLogoPath, PAGE_W - MARGIN - LOGO_BOX_W, topY, LOGO_BOX_W, LOGO_BOX_H, "Client\nLogo");
+  // ═══ PAGE 1 — COVER (RLA Tank layout, reproduced exactly) ═══
+  // Header band → two bordered rich-text title boxes (Box 1 Equipment
+  // Name, Box 2 Equipment Description / Title) directly above the
+  // reference diagram → the diagram inside a FIXED standard container
+  // (Portrait or Landscape, selected in the editor, A4 aspect ratio) →
+  // the Inspected / Reviewed / Approved sign-off band → footer.
+  const providerName =
+    (report as unknown as { provider?: { name?: string | null } }).provider?.name ?? "";
+  const coverTopY = drawRlaPageHeader(
+    doc, serviceLogoPath, providerName, clientLogoPath, report.client.name, MARGIN,
+  );
 
-  // Two editable caption lines ABOVE the equipment image (client request):
-  // line 1 = Equipment Name, line 2 = equipment description / title. Both
-  // are rich text through the shared RT1 engine — bold, italic, text
-  // colour, gold highlight and alignment all render exactly as typed. NO
-  // client/report details table and NO sign-off boxes on the first page
-  // (explicit client request): the page carries only the header, the two
-  // captions, the image and the footer.
-  let captionBottom = topY + LOGO_BOX_H + 8;
-  for (const cap of [state.frontCaption1, state.frontCaption2]) {
-    const capSegsRaw = parseRt1(cap.value);
+  // ── Tank cover title boxes + reference-diagram container ──
+  const rleCaps: string[] = [state.frontCaption1.value, state.frontCaption2.value];
+  // Fixed standard containers (pt, ≈A4 aspect ratio): Landscape spans the
+  // usable width; Portrait is the centred A4-proportioned column.
+  const LANDSCAPE_RATIO = 1.414;
+  const PORTRAIT_W = 280;
+  const PORTRAIT_H = 380;
+  const wantPortrait = state.mainImageLayout === "PORTRAIT";
+  const stdContW = wantPortrait ? Math.min(PORTRAIT_W, USABLE_W) : USABLE_W;
+  const stdContH = wantPortrait ? PORTRAIT_H : Math.min(Math.round(USABLE_W / LANDSCAPE_RATIO), 330);
+  // 1) Measure the two title boxes at the container width.
+  const rleBoxPad = 5;
+  const rleBoxInnerW = stdContW - 2 * rleBoxPad - 4;
+  const boxHeights = rleCaps.map((capVal) => {
+    const capSegsRaw = parseRt1(capVal);
     const capSegs = capSegsRaw ? sanitizeRt1Segs(capSegsRaw) : null;
-    if (!capSegs || !capSegs.length) continue;
+    if (!capSegs || !capSegs.length) return { h: 24, segs: null as PdfRtSeg[] | null };
     doc.font(FONT_REGULAR).fontSize(FONT_SIZE_BODY);
-    const capH = richBlockHeight(doc, USABLE_W, capSegs, FONT_SIZE_BODY, RICH_LINE_H);
-    drawRichBlock(doc, MARGIN, captionBottom, USABLE_W, capSegs, FONT_SIZE_BODY, {
-      lineH: RICH_LINE_H,
-      maxY: CONTENT_BOTTOM,
-      onPageBreak: () => CONTENT_BOTTOM, // captions never flow to a new page
-      justify: false, // the caption's own alignment (toolbar) is honoured
-    });
-    captionBottom += capH + 4;
-  }
+    const contentH = richBlockHeight(doc, rleBoxInnerW, capSegs, FONT_SIZE_BODY, RICH_LINE_H);
+    return { h: Math.max(24, contentH + 10), segs: capSegs };
+  });
 
-  // Main image section — fills the band between the caption lines and the
-  // sign-off; the image is fit inside (object-fit: contain) and centered on
-  // BOTH axes, so there is no excessive blank space and no stretching or
-  // cropping. The section is framed with the same border weight used by the
-  // report tables. (CLIENT REQUEST: the Inspection Photograph sits between
-  // the report header and the Sign-Off section.)
-  const MIN_IMG_BAND_H = 220;
-  // The three sign-off boxes print on the FIRST page, below the photograph.
-  // The sign-off roles (names / designations / dates + the loaded signature
-  // scans from state.*.signaturePath) are built here so the reserved band
-  // height is measured with the shared commonSignOffHeight(). Band = 6 pt
-  // gap + the common block (heading 20 + boxes + 8) + a 4 pt clearance —
-  // the same ceiling the fixed band always gave.
+  // 2) Sign-off band — the roles are built first so the reserved band
+  //    height is MEASURED from the common sign-off roles, and the draw
+  //    step below only renders.
   const coverSignatories: Array<{ label: string; sign: typeof state.inspectedBy }> = [
     { label: "Inspected By", sign: state.inspectedBy },
     { label: "Reviewed By", sign: state.reviewedBy },
@@ -689,71 +740,102 @@ async function renderRlaReportPdf(
     date: b.sign.date ? fmtReportDateDMY(b.sign.date) : "",
     signature: coverSignBufs[i],
   }));
-  const coverSignBlockH = commonSignOffHeight(coverSignRoles);
-  const coverSignBandH = 6 + coverSignBlockH + 4;
-  const imgTop = Math.min(captionBottom + 6, CONTENT_BOTTOM - MIN_IMG_BAND_H - coverSignBandH);
-  const imgBottom = CONTENT_BOTTOM - 6 - coverSignBandH;
-  const imgX = MARGIN;
-  const imgW = PAGE_W - 2 * MARGIN;
-  const imgH = imgBottom - imgTop;
-
-  // The main first-page image resolves through resolveStoredFile — a stored
-  // reference recorded by an earlier checkout is re-rooted into this
-  // workspace, so the uploaded image always prints (a genuinely missing
-  // file keeps the placeholder band).
+  const rleSignBandH = 14 + commonSignOffHeight(coverSignRoles);
+  // 3) Fit the container between the boxes and the sign-off. The standard
+  //    container size holds whenever the page can carry it; with very tall
+  //    box text the container shrinks (keeping its aspect ratio) rather
+  //    than overlapping the footer or the sign-off.
+  const rleGaps = 8 + 10 + 12;
+  const pageBottom = CONTENT_BOTTOM - 6;
+  const availForPhoto =
+    pageBottom - coverTopY - boxHeights.reduce((a, b) => a + b.h, 0) - rleGaps - rleSignBandH;
+  let contW = stdContW;
+  let contH = stdContH;
+  if (availForPhoto < contH) {
+    contH = Math.max(160, availForPhoto);
+    contW = wantPortrait
+      ? Math.max(160, Math.min(stdContW, Math.round(contH * (PORTRAIT_W / PORTRAIT_H))))
+      : Math.max(220, Math.min(stdContW, Math.round(contH * LANDSCAPE_RATIO)));
+  }
+  const contX = MARGIN + (USABLE_W - contW) / 2;
+  // 4) Draw the two bordered title boxes — centred under their own width,
+  //    centre-aligned rich text, height from the content.
+  let rleCapY = coverTopY + 4;
+  boxHeights.forEach((box, bi) => {
+    doc.rect(contX, rleCapY, contW, box.h).stroke("#999");
+    if (box.segs) {
+      // Force centre alignment inside the box (Tank requirement) and clip
+      // to the inner width so text can never extend past the border.
+      const centred = box.segs.map((s) => ({ ...s, j: "center" as const }));
+      drawRichBlock(doc, contX + rleBoxPad, rleCapY + 5, rleBoxInnerW, centred, FONT_SIZE_BODY, {
+        lineH: RICH_LINE_H,
+        maxY: rleCapY + box.h - 4,
+        onPageBreak: () => rleCapY + box.h - 4, // never flows out of the box
+        justify: false,
+      });
+    }
+    rleCapY += box.h + (bi === 0 ? 6 : 0);
+  });
+  // 5) The reference diagram inside its fixed container — fit (never
+  //    stretch or crop), centred on both axes, framed. The fixed standard
+  //    container is always visible — the image is centred inside it at its
+  //    aspect-fit size (portrait leaves symmetric margins).
+  const rlePhotoTop = rleCapY + 10;
+  const rlePhotoBottom = pageBottom - rleSignBandH;
+  doc.rect(contX, rlePhotoTop, contW, rlePhotoBottom - rlePhotoTop).stroke("#bbb");
   const mainPath = state.mainImagePath ? resolveStoredFile(state.mainImagePath) : null;
   if (mainPath && existsSync(mainPath)) {
     try {
-      const prepared = await loadEmbeddableImage(mainPath);
-      const buf = prepared ?? readFileSync(mainPath);
+      const photoBuf = await loadEmbeddableImage(mainPath);
+      const buf = photoBuf ?? readFileSync(mainPath);
       const dims = imageSize(buf, doc);
       if (dims.w > 0 && dims.h > 0) {
-        const availW = imgW - 24;
-        const availH = imgH - 24;
+        const availW = contW - 24;
+        const availH = rlePhotoBottom - rlePhotoTop - 24;
         const ratio = Math.min(availW / dims.w, availH / dims.h);
         const drawW = dims.w * ratio;
         const drawH = dims.h * ratio;
-        // The FRAME hugs the image (6pt padding) instead of spanning the
-        // whole band, and the framed image is centered BOTH horizontally
-        // and vertically in the available area — no letterbox blank space
-        // inside the frame, no stretching, no cropping. (The full-band
-        // outer guide is NOT drawn when an image exists.)
         const frameW = drawW + 12;
         const frameH = drawH + 12;
-        const frameX = imgX + (imgW - frameW) / 2;
-        const frameY = imgTop + (imgH - frameH) / 2;
+        const frameX = contX + (contW - frameW) / 2;
+        const frameY = rlePhotoTop + (rlePhotoBottom - rlePhotoTop - frameH) / 2;
         doc.rect(frameX, frameY, frameW, frameH).stroke("#999");
         doc.image(buf, frameX + 6, frameY + 6, { width: drawW, height: drawH });
       } else {
-        doc.image(buf, imgX + 6, imgTop + 6, { fit: [imgW - 12, imgH - 12], align: "center", valign: "center" });
+        doc.image(buf, contX + 6, rlePhotoTop + 6, {
+          fit: [contW - 12, rlePhotoBottom - rlePhotoTop - 12],
+          align: "center", valign: "center",
+        });
       }
     } catch (err) {
+      doc.rect(contX, rlePhotoTop, contW, rlePhotoBottom - rlePhotoTop).stroke("#bbb");
       doc.font(FONT_REGULAR).fontSize(9).fillColor("#999");
-      doc.text("[The main image could not be embedded]", imgX, imgTop + imgH / 2 - 6, {
-        width: imgW, align: "center",
-      });
+      doc.text(
+        "[The equipment image could not be embedded]",
+        contX, rlePhotoTop + (rlePhotoBottom - rlePhotoTop) / 2 - 6,
+        { width: contW, align: "center" },
+      );
       doc.fillColor("#000");
       console.error("[RLA PDF] main image embed failed:", err);
     }
   } else {
-    // No image yet: keep a clean full-band frame with a quiet placeholder
-    // so the page still looks composed before the first upload.
-    doc.rect(imgX, imgTop, imgW, imgH).stroke("#bbb");
     doc.font(FONT_REGULAR).fontSize(9.5).fillColor("#999");
-    doc.text("Main image will appear here — upload one from the RLA editor.", imgX, imgTop + imgH / 2 - 6, {
-      width: imgW, align: "center",
-    });
+    doc.text(
+      "Equipment image will appear here — upload a primary inspection photo from the editor.",
+      contX, rlePhotoTop + (rlePhotoBottom - rlePhotoTop) / 2 - 6,
+      { width: contW, align: "center" },
+    );
     doc.fillColor("#000");
   }
-
-  // ═══ SIGN-OFF — three equal-width bordered boxes on the first page ═══
-  // Inspected By / Reviewed By / Approved By; each box shows the uploaded
-  // signature scan, name, designation and date (— for empty fields). The
-  // shared common renderer draws the separator, heading and boxes.
+  // 6) First-page sign-off — the COMMON three-box bordered layout shared
+  //    by the RLA reports: Inspected By | Reviewed By | Approved By, each
+  //    with name, designation and date; an uploaded signature image prints
+  //    inside its box.
+  const rleSignSepY = pageBottom - rleSignBandH + 4;
   drawCommonSignOff(doc, {
     marginX: MARGIN,
     pageW: PAGE_W,
-    y: imgBottom + 6,
+    y: rleSignSepY + 6,
     roles: coverSignRoles,
     fontRegular: FONT_REGULAR,
     fontBold: FONT_BOLD,
@@ -764,11 +846,17 @@ async function renderRlaReportPdf(
 
   drawFooter(doc, 1);
   let pageNo = 1;
+  // Every portrait page after the cover carries the SAME Tank-style page
+  // header band (provider logo left, client logo right, company name,
+  // "Remaining Life Assessment" equipment heading, report title) — the
+  // body content starts below it.
   const addRlaPage = (): number => {
     doc.addPage();
     pageNo += 1;
     drawFooter(doc, pageNo);
-    return MARGIN;
+    return drawRlaPageHeader(
+      doc, serviceLogoPath, providerName, clientLogoPath, report.client.name, MARGIN,
+    );
   };
 
   // ═══ PAGE 2(+n) — TABLE OF CONTENTS (reserved; may span several pages) ═══
@@ -828,9 +916,12 @@ async function renderRlaReportPdf(
   // subheadings. followSpace keeps every heading with its content; the TOC
   // entry records the exact page where the heading is drawn.
   const drawPlanHeading = (entry: RlaSectionPlanEntry, followSpace: number): void => {
+    // RLA Tank heading scale: main sections 16 pt bold, subsections 14 pt,
+    // sub-subsections 12.5 pt (main entries print with the trailing dot,
+    // subsections without — the Tank numbering shapes).
     drawSectionHeading(
-      `${entry.num}. ${entry.title}`,
-      entry.level === 0 ? FONT_SIZE_SECTION : entry.level === 1 ? 12.5 : 12,
+      entry.level === 0 ? `${entry.num}. ${entry.title}` : `${entry.num} ${entry.title}`,
+      entry.level === 0 ? FONT_SIZE_MAIN : entry.level === 1 ? FONT_SIZE_SUB : FONT_SIZE_BODY,
       entry.level === 0 ? 10 : 6,
       followSpace,
     );
@@ -879,8 +970,11 @@ async function renderRlaReportPdf(
     }
     doc.font(FONT_REGULAR).fontSize(FONT_SIZE_BODY);
     const bodyH = richBlockHeight(doc, USABLE_W, segs, FONT_SIZE_BODY, RICH_LINE_H);
-    const headingText = `${entry.num}. ${entry.title}`;
-    doc.font(FONT_BOLD).fontSize(FONT_SIZE_SECTION);
+    // Tank heading shape/scale: main "N. Title" 16 pt bold.
+    const headingText =
+      entry.level === 0 ? `${entry.num}. ${entry.title}` : `${entry.num} ${entry.title}`;
+    const headingSize = entry.level === 0 ? FONT_SIZE_MAIN : entry.level === 1 ? FONT_SIZE_SUB : FONT_SIZE_BODY;
+    doc.font(FONT_BOLD).fontSize(headingSize);
     const headingH = doc.heightOfString(headingText, { width: USABLE_W }) + 3;
     const gapBefore = 8;
     const gapAfter = 8;
@@ -893,7 +987,7 @@ async function renderRlaReportPdf(
     if (y + needed > CONTENT_BOTTOM) y = addRlaPage();
     pushToc(entry, pageNo);
     y += gapBefore;
-    doc.font(FONT_BOLD).fontSize(FONT_SIZE_SECTION).fillColor("#000");
+    doc.font(FONT_BOLD).fontSize(headingSize).fillColor("#000");
     doc.text(headingText, MARGIN, y, { width: USABLE_W });
     y += headingH + gapAfter;
     doc.fillColor("#000");
@@ -1029,6 +1123,378 @@ async function renderRlaReportPdf(
   // workspaces / re-uploaded basenames still found); a reference whose file
   // is genuinely missing prints an explicit notice page instead of silently
   // vanishing from the report.
+  // ═══ 1. API 570 SUITABILITY FOR CONTINUED SERVICE CERTIFICATION + ═══
+  // ═══ 1.1 INSPECTION STATUS AND INSPECTOR SIGNATURE ═══
+  // The RLA Tank report's front certification section, reproduced with the
+  // piping standard: "To whom so ever it may concern", the Date of
+  // Certification, the information label/value lines (label left · colon ·
+  // value, the nine locked defaults plus any user-added fields), the free
+  // rich-text certification body, then the editable status statement, the
+  // Particulars/Details table (four fixed rows + user rows) and the
+  // signature area (typeable name / designation / certificate number + the
+  // uploaded signature and stamp images, proportionally scaled).
+  const apiCertEntry = take("apiCert");
+  const inspectionStatusEntry = take("inspectionStatus");
+  if (apiCertEntry) {
+    const certUsable = USABLE_W;
+    const certLineH = Math.max(DPT_LINE_H, FONT_SIZE_BODY * 1.3);
+    const blob = {
+      certification: state.apiCert,
+      status: state.inspectionStatus,
+      signature: state.inspectionStatus.signature,
+    };
+    const certDmy = (iso: string): string => {
+      const t = String(iso ?? "").trim();
+      return /^\d{4}-\d{2}-\d{2}$/.test(t)
+        ? `${t.slice(8, 10)}/${t.slice(5, 7)}/${t.slice(0, 4)}`
+        : t;
+    };
+
+    // Numbered main heading — Tank style: 16 pt bold "N. Title".
+    const certMainHeading = (num: string, title: string, reserve = 60): void => {
+      const text = `${num}. ${title}`;
+      y = ensureBodyPage();
+      doc.font(FONT_BOLD).fontSize(FONT_SIZE_MAIN).fillColor("#000");
+      const h = doc.heightOfString(text, { width: certUsable });
+      if (y + h + reserve > CONTENT_BOTTOM) y = addRlaPage();
+      y += 6;
+      doc.text(text, MARGIN, y, { width: certUsable });
+      y += h + 10;
+      doc.fillColor("#000");
+    };
+    // Plain body line with wrapping (rich "RT1" values keep their editor
+    // formatting through drawRichBlock).
+    const certLine = (text: string, bold = false): void => {
+      if (!String(text ?? "").trim()) return;
+      const richSegs = sanitizeRt1Segs(parseRt1(text) ?? []);
+      if (richSegs.length > 0) {
+        const richH = richBlockHeight(doc, certUsable, richSegs, FONT_SIZE_BODY, certLineH);
+        if (y + richH > CONTENT_BOTTOM) y = addRlaPage();
+        const drawn = drawRichBlock(doc, MARGIN, y, certUsable, richSegs, FONT_SIZE_BODY, {
+          lineH: certLineH,
+          maxY: CONTENT_BOTTOM,
+          onPageBreak: () => addRlaPage(),
+          justify: true,
+        });
+        y = drawn.y + 4;
+        doc.fillColor("#000");
+        return;
+      }
+      doc.font(bold ? FONT_BOLD : FONT_REGULAR).fontSize(FONT_SIZE_BODY).fillColor("#000");
+      for (const ln of wrapPdfCellLines(doc, text, certUsable, bold ? TABLE_FONT_BOLD : TABLE_FONT_REGULAR, FONT_SIZE_BODY)) {
+        if (y + certLineH > CONTENT_BOTTOM) y = addRlaPage();
+        doc.text(ln, MARGIN, y, { width: certUsable, lineBreak: false });
+        y += certLineH;
+      }
+      y += 4;
+      doc.fillColor("#000");
+    };
+    // Information line — three-position layout (label | colon | value at the
+    // SAME x positions on every line, Tank request): the colon column sits
+    // just after the widest printed label; values start immediately after
+    // the colon; wrapped continuations align with the value start.
+    const certInfoEntries: Array<{ label: string; value: string }> = [
+      { label: "Date of Certification", value: certDmy(blob.certification.dateOfCertification) },
+    ];
+    for (const f of blob.certification.infoFields) {
+      if (f.locked || String(f.label ?? "").trim() || String(f.value ?? "").trim()) {
+        certInfoEntries.push({ label: String(f.label ?? ""), value: String(f.value ?? "") });
+      }
+    }
+    doc.font(FONT_REGULAR).fontSize(FONT_SIZE_BODY).fillColor("#000");
+    const certLabelW = Math.max(
+      10,
+      ...certInfoEntries.map((e) => doc.widthOfString(String(e.label).trim() || " ")),
+    );
+    const certColonX = MARGIN + certLabelW + 6;
+    const certValueX = certColonX + doc.widthOfString(":") + 6;
+    const certInfoLine = (label: string, value: string): void => {
+      const val = String(value ?? "").trim();
+      if (!String(label ?? "").trim() && !val) return;
+      doc.font(FONT_REGULAR).fontSize(FONT_SIZE_BODY).fillColor("#000");
+      const valueW = Math.max(40, certUsable - (certValueX - MARGIN));
+      const lines = val
+        ? wrapPdfCellLines(doc, val, valueW, TABLE_FONT_REGULAR, FONT_SIZE_BODY)
+        : [""];
+      lines.forEach((ln, li) => {
+        if (y + certLineH > CONTENT_BOTTOM) y = addRlaPage();
+        doc.font(FONT_REGULAR).fontSize(FONT_SIZE_BODY).fillColor("#000");
+        if (li === 0 && String(label ?? "").trim()) {
+          doc.text(String(label).trim(), MARGIN, y, { lineBreak: false });
+          doc.text(":", certColonX, y, { lineBreak: false });
+        }
+        if (ln) {
+          doc.text(ln, certValueX, y, { lineBreak: false });
+        }
+        y += certLineH;
+      });
+      y += 3;
+      doc.fillColor("#000");
+    };
+    // Bordered table painter — the Tank table visual language (grey header
+    // band, wrapping cells, header repeated on page continuation).
+    const certTable = (
+      rows: Array<Array<{ text: string; bold?: boolean; bg?: boolean; w: number; align?: "left" | "center" }>>,
+    ): void => {
+      if (rows.length === 0) return;
+      const totalW = rows[0]?.reduce((a, c) => a + c.w, 0) ?? 1;
+      const headerCells = rows.length > 1 && rows[0].every((c) => c.bold && c.bg) ? rows[0] : null;
+      type CertCell = { text: string; bold?: boolean; bg?: boolean; w: number; align?: "left" | "center"; cw: number; lines: string[] };
+      const measureRow = (cells: typeof rows[number]): { measured: CertCell[]; rH: number } => {
+        let maxLines = 1;
+        const measured = cells.map((c) => {
+          const cw = (certUsable * c.w) / totalW;
+          const lines = wrapPdfCellLines(doc, c.text, cw - 8, c.bold ? TABLE_FONT_BOLD : TABLE_FONT_REGULAR, TANK_TABLE_FONT);
+          maxLines = Math.max(maxLines, lines.length);
+          return { ...c, cw, lines };
+        });
+        const rH = Math.max(20, maxLines * certLineH + 8);
+        return { measured, rH };
+      };
+      const drawRow = (measured: CertCell[], rH: number): void => {
+        let x = MARGIN;
+        for (const c of measured) {
+          doc.rect(x, y, c.cw, rH).fill(c.bg ? DPT_LABEL_BG : "#ffffff");
+          doc.font(c.bold ? TABLE_FONT_BOLD : TABLE_FONT_REGULAR).fontSize(TANK_TABLE_FONT).fillColor("#000");
+          let ly = y + (rH - c.lines.length * certLineH) / 2 + 1;
+          for (const ln of c.lines) {
+            // Centre EACH WRAPPED LINE (Tank correction — the full unwrapped
+            // width would shift multi-line centred cells outside their
+            // column).
+            const textX = c.align === "center" ? x + (c.cw - doc.widthOfString(ln)) / 2 : x + 4;
+            doc.text(ln, textX, ly, { width: c.cw - 8, lineBreak: false });
+            ly += certLineH;
+          }
+          x += c.cw;
+        }
+        doc.rect(MARGIN, y, certUsable, rH).stroke(TABLE_OUTER_BORDER);
+        let vx = MARGIN;
+        for (let i = 0; i < measured.length - 1; i++) {
+          vx += (certUsable * measured[i].w) / totalW;
+          doc.moveTo(vx, y).lineTo(vx, y + rH).stroke(TABLE_INNER_BORDER);
+        }
+        doc.fillColor("#000");
+      };
+      const paintRow = (cells: typeof rows[number], isHeader = false): void => {
+        const { measured, rH } = measureRow(cells);
+        if (y + rH > CONTENT_BOTTOM) {
+          y = addRlaPage();
+          if (headerCells && !isHeader) paintRow(headerCells, true);
+        }
+        drawRow(measured, rH);
+        y += rH;
+      };
+      const bodyRows = headerCells ? rows.slice(1) : rows;
+      const totalH =
+        (headerCells ? measureRow(headerCells).rH : 0) +
+        bodyRows.reduce((a, c) => a + measureRow(c).rH, 0);
+      // Move the WHOLE table to a fresh page only when it fits on one page
+      // but not in the remaining space (Tank keep-together rule).
+      if (y + totalH > CONTENT_BOTTOM && totalH <= CONTENT_BOTTOM - HEADER_CONTENT_TOP) y = addRlaPage();
+      if (headerCells) paintRow(headerCells, true);
+      for (const cells of bodyRows) paintRow(cells);
+      y += 6;
+    };
+
+    // ── 1. API 570 Suitability for Continued Service Certification ──
+    certMainHeading(apiCertEntry.num, apiCertEntry.title);
+    pushToc(apiCertEntry, pageNo);
+    certLine("To whom so ever it may concern", true);
+    certInfoLine("Date of Certification", certDmy(blob.certification.dateOfCertification));
+    for (const f of blob.certification.infoFields) {
+      // The nine DEFAULT lines always print (formal template); a user
+      // field prints when either side carries text — nothing is invented.
+      if (f.locked || String(f.label ?? "").trim() || String(f.value ?? "").trim()) {
+        certInfoLine(f.label, f.value);
+      }
+    }
+    const certBodyRaw = parseRt1(blob.certification.body.value);
+    // Plain-text fallback — a non-RT1 body value still prints, so the
+    // certification body can never disagree with the section plan.
+    const certBodyPlain = (() => {
+      if (certBodyRaw) return null;
+      const plain = String(blob.certification.body.value ?? "")
+        .replace(/<[^>]*>/g, " ")
+        .replace(/&amp;/g, "&")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&nbsp;/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      return plain ? [{ t: plain }] : null;
+    })();
+    if (certBodyRaw || certBodyPlain) {
+      const certMeta = certBodyRaw ? parseRt1Meta(blob.certification.body.value) : undefined;
+      const certSegs = certBodyRaw ? sanitizeRt1Segs(certBodyRaw) : certBodyPlain!;
+      if (certSegs.length) {
+        y += 6;
+        const bodyH = richBlockHeight(doc, certUsable, certSegs, FONT_SIZE_BODY, certLineH, certMeta);
+        if (y + Math.min(bodyH, 60) > CONTENT_BOTTOM) y = addRlaPage();
+        const drawn = drawRichBlock(doc, MARGIN, y, certUsable, certSegs, FONT_SIZE_BODY, {
+          lineH: certLineH,
+          maxY: CONTENT_BOTTOM,
+          onPageBreak: () => addRlaPage(),
+          justify: false,
+          meta: certMeta,
+        });
+        y = drawn.y + 10;
+        doc.fillColor("#000");
+      }
+    }
+
+    // ── 1.1 Inspection Status and Inspector Signature ── the status table
+    //    rows are built and measured BEFORE the heading so the heading,
+    //    statement and table move to a fresh page together (Tank rule).
+    if (inspectionStatusEntry) {
+      const statusRows: Array<Array<{ text: string; bold?: boolean; bg?: boolean; w: number; align?: "left" | "center" }>> = [
+        [
+          { text: "Particulars", bold: true, bg: true, w: 42 },
+          { text: "Details", bold: true, bg: true, w: 58 },
+        ],
+      ];
+      for (const r of blob.status.rows) {
+        if (r.locked || String(r.particulars ?? "").trim() || String(r.details ?? "").trim()) {
+          statusRows.push([
+            { text: r.particulars || "", bold: r.locked, w: 42 },
+            { text: r.details || "", w: 58 },
+          ]);
+        }
+      }
+      const measureCertRowsH = (
+        rows: Array<Array<{ text: string; bold?: boolean; bg?: boolean; w: number }>>,
+      ): number => {
+        if (rows.length === 0) return 0;
+        const totalW = rows[0]?.reduce((a, c) => a + c.w, 0) ?? 1;
+        let h = 0;
+        for (const cells of rows) {
+          let maxLines = 1;
+          for (const c of cells) {
+            const cw = (certUsable * c.w) / totalW;
+            const lines = wrapPdfCellLines(doc, c.text, cw - 8, c.bold ? TABLE_FONT_BOLD : TABLE_FONT_REGULAR, TANK_TABLE_FONT);
+            maxLines = Math.max(maxLines, lines.length);
+          }
+          h += Math.max(20, maxLines * certLineH + 8);
+        }
+        return h;
+      };
+      const statementLines = blob.status.statement.value.trim()
+        ? wrapPdfCellLines(doc, blob.status.statement.value, certUsable, TABLE_FONT_REGULAR, FONT_SIZE_BODY).length
+        : 0;
+      const statusReserve = Math.min(
+        statementLines * certLineH + 12 + measureCertRowsH(statusRows) + 40,
+        CONTENT_BOTTOM - HEADER_CONTENT_TOP,
+      );
+      {
+        const statusNum = `${apiCertEntry.num}.1`;
+        const stText = `${statusNum} Inspection Status and Inspector Signature`;
+        doc.font(FONT_BOLD).fontSize(FONT_SIZE_SUB).fillColor("#000");
+        const stH = doc.heightOfString(stText, { width: certUsable });
+        if (y + stH + statusReserve > CONTENT_BOTTOM) y = addRlaPage();
+        pushToc(inspectionStatusEntry, pageNo);
+        y += 6;
+        doc.text(stText, MARGIN, y, { width: certUsable });
+        y += stH + 10;
+        doc.fillColor("#000");
+      }
+      certLine(blob.status.statement.value);
+      if (statusRows.length > 1) certTable(statusRows);
+      y += 8;
+
+      // Signature area — typeable details (NEVER prefilled) + the uploaded
+      // signature / stamp images proportionally scaled side by side.
+      const sig = blob.signature;
+      const sigAreaH = 132;
+      if (y + sigAreaH + 30 > CONTENT_BOTTOM) y = addRlaPage();
+      const sigAreaY = y;
+      doc.save();
+      doc.lineWidth(0.75).rect(MARGIN, sigAreaY, certUsable, sigAreaH).stroke("#999");
+      doc.restore();
+      const halfW = certUsable / 2;
+      const imgAreaH = 64;
+      const drawScaledImage = async (path: string | null, cx: number, cw: number, scale: number): Promise<void> => {
+        if (!path) return;
+        const resolved = resolveStoredFile(path);
+        if (!resolved) return;
+        const buf = await loadEmbeddableImage(resolved);
+        if (!buf) return;
+        const dims = imageSize(buf, doc);
+        if (!dims.w || !dims.h) return;
+        // Proportional base fit inside the half-column, then the user scale
+        // — clamped so the image can never leave its box or overlap text.
+        const base = fitInside(dims.w, dims.h, cw - 12, imgAreaH);
+        let w = base.w * scale;
+        let h = base.h * scale;
+        const maxW = cw - 12;
+        const maxH = imgAreaH;
+        if (w > maxW || h > maxH) {
+          const clamped = fitInside(base.w * scale, base.h * scale, maxW, maxH);
+          w = clamped.w;
+          h = clamped.h;
+        }
+        const ix = cx + (maxW - w) / 2;
+        const iy = sigAreaY + 8 + (maxH - h) / 2;
+        try { doc.image(buf, ix, iy, { width: w, height: h }); } catch { /* unreadable — skip */ }
+      };
+      await drawScaledImage(sig.signaturePath, MARGIN, halfW, sig.sigScale);
+      await drawScaledImage(sig.stampPath, MARGIN + halfW, halfW, sig.stampScale);
+      // Baselines + the typeable details (blank when nothing was entered).
+      const baselineY = sigAreaY + 8 + imgAreaH + 10;
+      doc.save();
+      doc.lineWidth(0.75);
+      doc.moveTo(MARGIN + 8, baselineY).lineTo(MARGIN + halfW - 16, baselineY).stroke("#666");
+      doc.moveTo(MARGIN + halfW + 8, baselineY).lineTo(MARGIN + certUsable - 8, baselineY).stroke("#666");
+      doc.restore();
+      doc.font(FONT_REGULAR).fontSize(FONT_SIZE_BODY).fillColor("#000");
+      const detailY = baselineY + 6;
+      const detailLineH = FONT_SIZE_BODY * 1.3;
+      const sigDetail = (lines: string[], cx: number, cw: number): void => {
+        let dy = detailY;
+        for (const ln of lines) {
+          doc.font(FONT_REGULAR).fontSize(FONT_SIZE_BODY).fillColor("#000");
+          const wrapped = wrapPdfCellLines(doc, ln, cw - 12, TABLE_FONT_REGULAR, FONT_SIZE_BODY);
+          for (const wl of wrapped) {
+            if (dy + detailLineH > sigAreaY + sigAreaH - 4) return; // never leave the box
+            doc.text(wl, cx + 6, dy, { width: cw - 12, lineBreak: false });
+            dy += detailLineH;
+          }
+        }
+      };
+      sigDetail(
+        [
+          sig.inspectorName ? `Name: ${sig.inspectorName}` : "Name:",
+          sig.designation ? `Designation: ${sig.designation}` : "Designation:",
+        ],
+        MARGIN,
+        halfW,
+      );
+      sigDetail(
+        [sig.certificateNumber ? `Certificate No.: ${sig.certificateNumber}` : "Certificate No.:"],
+        MARGIN + halfW,
+        halfW,
+      );
+      y = sigAreaY + sigAreaH + 12;
+      doc.fillColor("#000");
+    }
+  }
+
+  // ═══ 2. RESULT AND CONCLUSION · 3. OBSERVATION AND SUMMARY ═══
+  // RLA Tank order: the two findings print directly after the certification
+  // (main headings, same hierarchy and content style).
+  const resultEntry = take("result");
+  if (resultEntry) {
+    drawPlanHeading(resultEntry, 70);
+    const resSegsRaw = parseRt1(state.result.value);
+    const resSegs = resSegsRaw ? sanitizeRt1Segs(resSegsRaw) : null;
+    if (resSegs && resSegs.length) drawRichBody(resSegs);
+  }
+  const obsEntry = take("observationSummary");
+  if (obsEntry) {
+    drawPlanHeading(obsEntry, 70);
+    const obsSegsRaw2 = parseRt1(state.observationSummary.value);
+    const obsSegs2 = obsSegsRaw2 ? sanitizeRt1Segs(obsSegsRaw2) : null;
+    if (obsSegs2 && obsSegs2.length) drawRichBody(obsSegs2);
+  }
+
   const drawingEntry = take("drawing");
   if (drawingEntry) {
     let first = true;
@@ -1272,23 +1738,9 @@ async function renderRlaReportPdf(
     });
   }
 
-  // ═══ 4 RESULT · 5 OBSERVATION AND SUMMARY · 6 REMNANT LIFE SUMMARY — ═══
-  // the three headings ALWAYS print (heading-only sections print like the
-  // calculation chapter; the entered content prints beneath 4 / 5).
-  const resultEntry = take("result");
-  if (resultEntry) {
-    drawPlanHeading(resultEntry, 70);
-    const resSegsRaw = parseRt1(state.result.value);
-    const resSegs = resSegsRaw ? sanitizeRt1Segs(resSegsRaw) : null;
-    if (resSegs && resSegs.length) drawRichBody(resSegs);
-  }
-  const obsEntry = take("observationSummary");
-  if (obsEntry) {
-    drawPlanHeading(obsEntry, 70);
-    const obsSegsRaw2 = parseRt1(state.observationSummary.value);
-    const obsSegs2 = obsSegsRaw2 ? sanitizeRt1Segs(obsSegsRaw2) : null;
-    if (obsSegs2 && obsSegs2.length) drawRichBody(obsSegs2);
-  }
+  // (Result and Conclusion / Observation and Summary moved to the FRONT —
+  // the RLA Tank order prints them as sections 2 and 3, directly after the
+  // API 570 certification; see the renderer above.)
 
   // ═══ PIPING SECTIONS (client workbook "LNG Line_UT Reading.xlsx") — ═══
   // the four client-specified sections in their exact order, immediately
@@ -1742,20 +2194,210 @@ async function renderRlaReportPdf(
     }
   }
 
-  // ═══ 9 CERTIFICATES — the Tank-RLA-style certification flow ═══
-  // ONE continuous sequence: Instrument Calibration (EQUIPMENT) certificates
-  // first in upload order, then Inspector Certificates (PERSONNEL — NDT
-  // Level 3 / NDT Level 2) in upload order. A maximum of TWO certificates
-  // per A4 portrait page (upper half / lower half); the numbered category
-  // sub-heading travels with the FIRST certificate of its category; every
-  // certificate carries its own heading (never the uploaded filename) and
-  // its optional caption line. Aspect ratio is always preserved (fit, never
-  // stretch or crop); multi-page PDF certificates continue on their own
-  // full-area pages and the next certificate starts on a fresh page. No
-  // blank pages and no placeholder artwork when nothing was uploaded — the
-  // section only prints when at least one certificate file exists.
-  const certsEntry = take("certificates");
-  if (certsEntry && state.certificates.length > 0) {
+  // ═══ CLOSING SECTIONS (RLA Tank final pages) — printed AFTER Inspection
+  // Photographs: Reference Documents · Scope of Work · Equipment Used ·
+  // Calibration Standards · Personnel Qualification and Certification.
+  // All five are editable in the editor, saved with the formState and never
+  // hardcoded. Headings use the Tank narrative style (16 pt bold main
+  // section headings); tables use the Tank bordered table painter. ──
+  const tankUsable = USABLE_W;
+  const tTable = (
+    rows: Array<Array<{ text: string; bold?: boolean; bg?: boolean | string; w: number; align?: "left" | "center" }>>,
+  ): void => {
+    if (rows.length === 0) return;
+    const tabFont = TANK_TABLE_FONT;
+    const tabLineH = Math.max(DPT_LINE_H, tabFont * 1.3);
+    const totalW = rows[0]?.reduce((a, c) => a + c.w, 0) ?? 1;
+    const headerCells = rows.length > 1 && rows[0].every((c) => c.bold && c.bg) ? rows[0] : null;
+    type TCell = { text: string; bold?: boolean; bg?: boolean | string; w: number; align?: "left" | "center"; cw: number; lines: string[] };
+    const measureRow = (cells: typeof rows[number]): { measured: TCell[]; rH: number } => {
+      let maxLines = 1;
+      const measured = cells.map((c) => {
+        const cw = (tankUsable * c.w) / totalW;
+        const lines = wrapPdfCellLines(doc, c.text, cw - 8, c.bold ? TABLE_FONT_BOLD : TABLE_FONT_REGULAR, tabFont);
+        maxLines = Math.max(maxLines, lines.length);
+        return { ...c, cw, lines };
+      });
+      const rH = Math.max(20, maxLines * tabLineH + 8);
+      return { measured, rH };
+    };
+    const drawRow = (measured: TCell[], rH: number): void => {
+      let x = MARGIN;
+      for (const c of measured) {
+        const fill = typeof c.bg === "string" ? c.bg : c.bg ? DPT_LABEL_BG : "#ffffff";
+        doc.rect(x, y, c.cw, rH).fill(fill);
+        doc.font(c.bold ? TABLE_FONT_BOLD : TABLE_FONT_REGULAR).fontSize(tabFont).fillColor("#000");
+        let ly = y + (rH - c.lines.length * tabLineH) / 2 + 1;
+        for (const ln of c.lines) {
+          // Centre EACH WRAPPED LINE inside the cell (Tank correction).
+          const tx = c.align === "center" ? x + (c.cw - doc.widthOfString(ln)) / 2 : x + 4;
+          doc.text(ln, tx, ly, { width: c.cw - 8, lineBreak: false });
+          ly += tabLineH;
+        }
+        x += c.cw;
+      }
+      doc.rect(MARGIN, y, tankUsable, rH).stroke(TABLE_OUTER_BORDER);
+      let vx = MARGIN;
+      for (let i = 0; i < measured.length - 1; i++) {
+        vx += (tankUsable * measured[i].w) / totalW;
+        doc.moveTo(vx, y).lineTo(vx, y + rH).stroke(TABLE_INNER_BORDER);
+      }
+      doc.fillColor("#000");
+    };
+    const paintRow = (cells: typeof rows[number], isHeader = false): void => {
+      const { measured, rH } = measureRow(cells);
+      if (y + rH > CONTENT_BOTTOM) {
+        y = addRlaPage();
+        if (headerCells && !isHeader) paintRow(headerCells, true);
+      }
+      drawRow(measured, rH);
+      y += rH;
+    };
+    const bodyRows = headerCells ? rows.slice(1) : rows;
+    const totalH =
+      (headerCells ? measureRow(headerCells).rH : 0) +
+      bodyRows.reduce((a, c) => a + measureRow(c).rH, 0);
+    if (y + totalH > CONTENT_BOTTOM && totalH <= CONTENT_BOTTOM - HEADER_CONTENT_TOP) y = addRlaPage();
+    if (headerCells) paintRow(headerCells, true);
+    for (const cells of bodyRows) paintRow(cells);
+    y += 6;
+  };
+  const tNote = (text: string, colour = "#6B7280"): void => {
+    doc.font(FONT_REGULAR).fontSize(FONT_SIZE_BODY).fillColor(colour);
+    const h = doc.heightOfString(text, { width: tankUsable });
+    if (y + h > CONTENT_BOTTOM) y = addRlaPage();
+    doc.text(text, MARGIN, y, { width: tankUsable });
+    y += h + 6;
+    doc.fillColor("#000");
+  };
+  // Narrative rich flow for the closing text sections — returns false when
+  // the value carries no printable content. A PLAIN-text value (not the
+  // RT1 JSON the rich editor saves) still prints as clean paragraphs, so
+  // the body can never disagree with the section plan.
+  const tankNarrRichFlow = (value: string): boolean => {
+    const richSegsRaw = parseRt1(value);
+    let segs = richSegsRaw ? sanitizeRt1Segs(richSegsRaw) : null;
+    if (!segs || !segs.length) {
+      const plain = value
+        .replace(/<[^>]*>/g, " ")
+        .replace(/&amp;/g, "&")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&nbsp;/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (!plain) return false;
+      segs = [{ t: plain }];
+    }
+    const bodyH = richBlockHeight(doc, tankUsable, segs, FONT_SIZE_BODY, RICH_LINE_H);
+    if (y + bodyH > CONTENT_BOTTOM) y = addRlaPage();
+    const drawn = drawRichBlock(doc, MARGIN, y, tankUsable, segs, FONT_SIZE_BODY, {
+      lineH: RICH_LINE_H,
+      maxY: CONTENT_BOTTOM,
+      onPageBreak: () => addRlaPage(),
+      justify: true,
+    });
+    y = drawn.y + 8;
+    doc.fillColor("#000");
+    return true;
+  };
+
+  // ── Reference Documents (Sl.No. table) ──
+  const referenceDocsEntry = take("referenceDocs");
+  if (referenceDocsEntry) {
+    const refRows: Array<Array<{ text: string; bold?: boolean; bg?: boolean; w: number; align?: "left" | "center" }>> = [
+      [
+        { text: "Sl.No.", bold: true, bg: true, w: 10, align: "center" },
+        { text: "Reference Document", bold: true, bg: true, w: 90 },
+      ],
+    ];
+    const activeRefs = state.closing.referenceDocs.rows.filter((r) => !r.deleted && r.text.trim() !== "");
+    activeRefs.forEach((r, i) => {
+      refRows.push([
+        { text: String(i + 1), w: 10, align: "center" },
+        { text: r.text.trim(), w: 90 },
+      ]);
+    });
+    drawPlanHeading(referenceDocsEntry, 100);
+    if (activeRefs.length) {
+      tTable(refRows);
+    } else {
+      tNote("No reference documents have been listed.");
+    }
+    y += 6;
+  }
+
+  // ── Scope of Work ──
+  const scopeOfWorkEntry = take("scopeOfWork");
+  if (scopeOfWorkEntry) {
+    drawPlanHeading(scopeOfWorkEntry, 100);
+    if (!tankNarrRichFlow(state.closing.scopeOfWork.value)) {
+      tNote("No scope of work has been entered for this section.");
+    }
+    y += 4;
+  }
+
+  // ── Equipment Used ──
+  const equipmentUsedEntry = take("equipmentUsed");
+  if (equipmentUsedEntry) {
+    drawPlanHeading(equipmentUsedEntry, 100);
+    if (!tankNarrRichFlow(state.closing.equipmentUsed.value)) {
+      tNote("No equipment details have been entered for this section.");
+    }
+    y += 4;
+  }
+
+  // ── Calibration Standards ──
+  const calibrationStandardsEntry = take("calibrationStandards");
+  if (calibrationStandardsEntry) {
+    drawPlanHeading(calibrationStandardsEntry, 100);
+    if (!tankNarrRichFlow(state.closing.calibrationStandards.value)) {
+      tNote("No calibration standards have been entered for this section.");
+    }
+    y += 4;
+  }
+
+  // ── Personnel Qualification and Certification — the same structured
+  //    Sl.No. / Name / Position / Qualification table the Tank report uses
+  //    (never a plain text box). ──
+  const personnelEntry = take("personnel");
+  if (personnelEntry) {
+    const persRows: Array<Array<{ text: string; bold?: boolean; bg?: boolean; w: number; align?: "left" | "center" }>> = [
+      [
+        { text: "Sl.No.", bold: true, bg: true, w: 8, align: "center" },
+        { text: "Name", bold: true, bg: true, w: 24 },
+        { text: "Position", bold: true, bg: true, w: 34 },
+        { text: "Qualification", bold: true, bg: true, w: 34 },
+      ],
+    ];
+    const personnel = state.closing.personnel.length
+      ? state.closing.personnel
+      : [{ id: "e1", name: "", position: "", qualification: "" }];
+    personnel.forEach((p, i) => {
+      persRows.push([
+        { text: String(i + 1), w: 8, align: "center" },
+        { text: p.name || "—", w: 24 },
+        { text: p.position || "—", w: 34 },
+        { text: p.qualification || "—", w: 34 },
+      ]);
+    });
+    drawPlanHeading(personnelEntry, 100);
+    tTable(persRows);
+    y += 6;
+  }
+
+  // ═══ 9 CERTIFICATES — the Tank-RLA three-section certification flow ═══
+  // API 570 Inspector Certificate · ASNT NDT UT Level 2 Certificates ·
+  // Inspection UT Instrument Calibration Certificate — one continuous
+  // two-certificates-per-page flow with greedy packing (a new page starts
+  // only when the remaining space cannot take the next complete
+  // certificate). Every certificate carries its own heading (never the
+  // uploaded filename) and its optional caption line; aspect ratio is
+  // always preserved (fit, never stretch or crop); multi-page PDF
+  // certificates continue on their own full-area pages. The sections print
+  // only when at least one certificate file exists; an empty category
+  // prints its heading and note inline.
+  if (state.certificates.length > 0) {
     const CERT_SUBHEAD_H = 22;
     const CERT_HEADING_H = 18;
     const CERT_CAPTION_H = 18;
@@ -1877,46 +2519,83 @@ async function renderRlaReportPdf(
       return 0;
     };
 
-    drawPlanHeading(certsEntry, 150);
-    // ONE continuous sequence: EQUIPMENT certificates first (upload order),
-    // then PERSONNEL certificates (upload order — no NDT-level reordering).
-    const flowCerts = [
-      ...state.certificates.filter((c) => c.category === "EQUIPMENT"),
-      ...state.certificates.filter((c) => c.category === "PERSONNEL"),
+    // ── RLA Tank three-section certificate presentation (client-specified
+    //    order): the certificates print as THREE main sections — API 570
+    //    Inspector Certificate · ASNT NDT UT Level 2 Certificates ·
+    //    Inspection UT Instrument Calibration Certificate — sharing ONE
+    //    continuous two-certificates-per-page flow: certificates pack
+    //    GREEDILY, and a new page starts only when the remaining space
+    //    cannot take the next complete certificate. An empty category prints
+    //    its heading and note INLINE (never on a wasted fresh page). Slots
+    //    keep the shared fixed size (sized so two headed slots fit one
+    //    page) — consistent image areas, captions and alignment across
+    //    every certificate.
+    const tankCertGroups: Array<{
+      entry: RlaSectionPlanEntry | null;
+      title: string;
+      certs: (typeof state.certificates)[number][];
+    }> = [
+      {
+        entry: take("certApi570"),
+        title: "API 570 Inspector Certificate",
+        certs: state.certificates.filter(
+          (c) => c.category === "PERSONNEL" && /^api\s*570/i.test(c.title || ""),
+        ),
+      },
+      {
+        entry: take("certNdt"),
+        title: "ASNT NDT UT Level 2 Certificates",
+        certs: state.certificates.filter(
+          (c) => c.category === "PERSONNEL" && !/^api\s*570/i.test(c.title || ""),
+        ),
+      },
+      {
+        entry: take("certInstrument"),
+        title: "Inspection UT Instrument Calibration Certificate",
+        certs: state.certificates.filter((c) => c.category === "EQUIPMENT"),
+      },
     ];
-    const pendingSectionHeads: Record<string, boolean> = { EQUIPMENT: true, PERSONNEL: true };
-    const sectionHeadingFor = (c: (typeof state.certificates)[number]): string | null => {
-      if (!pendingSectionHeads[c.category]) return null;
-      pendingSectionHeads[c.category] = false;
-      const label = c.category === "EQUIPMENT" ? "Instrument Calibration" : "Inspector Certificates";
-      return label;
-    };
+    // Slot geometry with a section heading reserved for the LOWER slot —
+    // the worst case (two certificates, each opening its own section on one
+    // page) drives the fixed slot size, so EVERY certificate keeps an
+    // identical image area.
+    const tankCertHeadingReserve = FONT_SIZE_MAIN * 1.4 + 8;
+    const tankCertSlotH = Math.floor(
+      (CONTENT_BOTTOM - HEADER_CONTENT_TOP - CERT_GAP - tankCertHeadingReserve) / 2,
+    );
+    const tankCertImgH = Math.max(40, tankCertSlotH - CERT_SLOT_OVERHEAD);
 
-    let idx = 0;
-    let certPageUsed = false; // page 1 already carries the section heading
-    while (idx < flowCerts.length) {
-      const pageTop = certPageUsed ? MARGIN : y;
-      const slotH = Math.floor((CONTENT_BOTTOM - pageTop - CERT_GAP) / 2);
-      const first = flowCerts[idx];
-      const extraPages = await drawCertSlot(
-        first, MARGIN, pageTop, USABLE_W, slotH, sectionHeadingFor(first),
-      );
-      idx += 1;
-      if (extraPages > 0) {
-        // The multi-page certificate already continued on fresh pages — the
-        // next certificate starts on a new page.
-        y = addRlaPage();
-        certPageUsed = true;
+    for (const g of tankCertGroups) {
+      if (!g.entry) continue;
+      if (g.certs.length === 0) {
+        // The section stays listed (never omitted) — heading + note inline,
+        // moved to the next page only when the block cannot fit there.
+        const noteH = FONT_SIZE_BODY * 1.4;
+        const reserveHead = FONT_SIZE_MAIN * 1.4 + 8 + noteH + 8;
+        if (y + reserveHead > CONTENT_BOTTOM) y = addRlaPage();
+        drawPlanHeading(g.entry, noteH + 10);
+        doc.font(FONT_REGULAR).fontSize(FONT_SIZE_BODY).fillColor("#6B7280");
+        doc.text("No certificates of this category have been uploaded.", MARGIN, y, { width: USABLE_W });
+        doc.fillColor("#000");
+        y += noteH + 12;
         continue;
       }
-      if (idx < flowCerts.length) {
-        const second = flowCerts[idx];
-        await drawCertSlot(second, MARGIN, pageTop + slotH + CERT_GAP, USABLE_W, slotH, sectionHeadingFor(second));
-        idx += 1;
-      }
-      if (idx < flowCerts.length) {
-        y = addRlaPage();
-        certPageUsed = true;
+      let headingDrawn = false;
+      for (const cert of g.certs) {
+        const needH = (headingDrawn ? 0 : tankCertHeadingReserve) + tankCertSlotH;
+        if (y + needH > CONTENT_BOTTOM) {
+          y = addRlaPage();
+          if (!headingDrawn) {
+            drawPlanHeading(g.entry, 60);
+            headingDrawn = true;
+          }
+        } else if (!headingDrawn) {
+          drawPlanHeading(g.entry, 60);
+          headingDrawn = true;
+        }
+        const extra = await drawCertSlot(cert, MARGIN, y, USABLE_W, tankCertSlotH, null);
+        y += tankCertSlotH + CERT_GAP;
+        if (extra > 0) y = addRlaPage(); // multi-page PDF certificate consumed the page
       }
     }
   }

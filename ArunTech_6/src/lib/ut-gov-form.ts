@@ -246,6 +246,82 @@ export interface UtGovObservedRow {
   r6: string;                     // reading at 6 o'clock
   r9: string;                     // reading at 9 o'clock
   remarks: string;
+  /** Piping UT component row generation — the Component Type the row was
+   *  generated for ("Pipe", "Shell", "Roof Plate", "Nozzle", …). Rows the
+   *  user created with Add Row (or legacy rows) carry "" and are never
+   *  renumbered. Only the editor uses this field; the exports print
+   *  spotNo exactly as stored. */
+  componentType: string;
+}
+
+// ─── Section 5.1 — Component Type row generation (Piping UT) ───
+// The applicable component options already supported by the application,
+// each with the UT Spot No. prefix its generated component IDs use:
+// Shell → S1, S2… · Roof Plate → RP1, RP2… · Nozzle → N1, N2… ·
+// Pipe → P1, P2… (Bottom Plate and Elbow are the other components the
+// application supports — tank UT and the piping point descriptions).
+export interface UtGovComponentTypeDef {
+  label: string;
+  prefix: string;
+}
+
+export const UT_GOV_COMPONENT_TYPES: UtGovComponentTypeDef[] = [
+  { label: "Pipe", prefix: "P" },
+  { label: "Shell", prefix: "S" },
+  { label: "Roof Plate", prefix: "RP" },
+  { label: "Nozzle", prefix: "N" },
+  { label: "Bottom Plate", prefix: "BP" },
+  { label: "Elbow", prefix: "E" },
+];
+
+export function utGovComponentDef(label: string): UtGovComponentTypeDef | null {
+  const l = String(label ?? "").trim();
+  return UT_GOV_COMPONENT_TYPES.find((t) => t.label === l) ?? null;
+}
+
+/** The next free component index for a type: one above the highest existing
+ *  generated ID of that type (P10 exists → the next Pipe row is P11), so
+ *  generated groups never collide and never renumber saved rows. */
+export function nextUtGovComponentIndex(rows: UtGovObservedRow[], label: string): number {
+  const def = utGovComponentDef(label);
+  if (!def) return 1;
+  const pat = new RegExp(`^${def.prefix}(\\d+)$`);
+  let max = 0;
+  for (const r of rows) {
+    if (r.componentType !== def.label) continue;
+    const m = pat.exec(String(r.spotNo ?? "").trim());
+    if (m) max = Math.max(max, parseInt(m[1], 10));
+  }
+  return max + 1;
+}
+
+/** Blank observed row for a generated component type — the UT Spot No.
+ *  carries the generated component ID (S1, RP2, N3, P4…). */
+export function blankObservedRowForComponent(label: string, index: number): UtGovObservedRow {
+  const def = utGovComponentDef(label);
+  const row = blankObservedRow();
+  if (!def) return row;
+  return { ...row, spotNo: `${def.prefix}${Math.max(1, index)}`, componentType: def.label };
+}
+
+/** After a row is deleted, the REMAINING generated rows renumber within
+ *  their component type (deleting S2 out of S1–S3 leaves S1, S2): every
+ *  row still carrying its type's generated ID pattern is renumbered by
+ *  position inside its type group. A spotNo the user typed over (no longer
+ *  the pattern) is left exactly as typed — a manual ID is never clobbered;
+ *  Add-Row rows and legacy rows have no componentType and never move. */
+export function renumberUtGovObservedRows(rows: UtGovObservedRow[]): UtGovObservedRow[] {
+  const counters = new Map<string, number>();
+  return rows.map((r) => {
+    if (!r.componentType) return r;
+    const def = utGovComponentDef(r.componentType);
+    if (!def) return r;
+    if (!new RegExp(`^${def.prefix}\\d+$`).test(String(r.spotNo ?? "").trim())) return r;
+    const n = (counters.get(def.label) ?? 0) + 1;
+    counters.set(def.label, n);
+    const next = `${def.prefix}${n}`;
+    return r.spotNo === next ? r : { ...r, spotNo: next };
+  });
 }
 
 export const UT_GOV_CLOCK_KEYS = ["r12", "r3", "r6", "r9"] as const;
@@ -528,6 +604,7 @@ export function blankObservedRow(): UtGovObservedRow {
     sizeInch: "", schedule: "", nominalThk: "",
     r12: "", r3: "", r6: "", r9: "",
     remarks: "",
+    componentType: "",
   };
 }
 export function blankReadingRow(): UtGovReadingRow {
@@ -766,6 +843,7 @@ export function normalizeUtGovFormState(raw: unknown, reportType: UtGovReportTyp
         r6: str(rr.r6, 100),
         r9: str(rr.r9, 100),
         remarks: str(rr.remarks, 500),
+        componentType: utGovComponentDef(str(rr.componentType, 60))?.label ?? "",
       });
     }
     if (out.observedRows.length === 0) out.observedRows = [blankObservedRow()];

@@ -22,7 +22,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import { ConsumableSelector, WS_MACHINE_MAKES, WS_MACHINE_MODELS } from "./pipeline-report-form-view";
+import { ConsumableSelector, WS_MACHINE_MAKES, WS_MACHINE_MODELS, wsProbeNoForAngle, wsSerialForInstrument } from "./pipeline-report-form-view";
 import {
   Select,
   SelectContent,
@@ -1313,7 +1313,17 @@ function UtForm({
   const ufd = (state.ufd as StateRec) ?? {};
   const scanning = (state.scanning as StateRec) ?? {};
   const updateProbe = (id: string, key: string, v: unknown) => {
-    set("probes", probes.map((r) => (r.id === id ? { ...r, [key]: v } : r)));
+    // Probe Angle → Probe Number auto-mapping (client request 2026-12-30):
+    // selecting / changing the angle immediately populates its mapped probe
+    // number (45° → 2401246, 0° → 726482018, 60° → 69837201, 70° →
+    // 01806828); the field stays editable for manual correction and custom
+    // angles never touch it.
+    let patch: Record<string, unknown> = { [key]: v };
+    if (key === "probeAngle") {
+      const mapped = wsProbeNoForAngle(String(v ?? ""));
+      if (mapped) patch.probeNo = mapped;
+    }
+    set("probes", probes.map((r) => (r.id === id ? { ...r, ...patch } : r)));
   };
   const updateRow = (id: string, key: string, v: unknown) => {
     set("rows", rows.map((r) => (r.id === id ? { ...r, [key]: v } : r)));
@@ -1416,7 +1426,16 @@ function UtForm({
           />
           <ConsumableSelector
             value={String(ufd.model ?? "")}
-            onChange={(v) => setNested("ufd", "model", v)}
+            onChange={(v) => {
+              // Model → serial auto-mapping (client request 2026-12-30):
+              // selecting / changing the instrument model immediately
+              // populates its mapped machine serial number — the field
+              // stays editable for manual correction, and custom models
+              // never touch it.
+              setNested("ufd", "model", v);
+              const mapped = wsSerialForInstrument(v);
+              if (mapped) setNested("ufd", "machineSrNo", mapped);
+            }}
             options={WS_MACHINE_MODELS}
             placeholder="Select"
             customPrompt="Enter model"

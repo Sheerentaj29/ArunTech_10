@@ -7385,7 +7385,7 @@ export function PipelineReportFormView() {
     // Probe Angle → Probe No. auto-mapping (client request 2026-12-29):
     // selecting / changing the angle immediately populates its mapped probe
     // number (45° → 2401246, 0° → 726482018, 60° → 69837201, 70° →
-    // 01806828?R); the field stays editable for manual correction.
+    // 01806828); the field stays editable for manual correction.
     if (patch.probeAngle !== undefined) {
       const mapped = wsProbeNoForAngle(patch.probeAngle);
       if (mapped) patch = { ...patch, probeNo: mapped };
@@ -7972,6 +7972,7 @@ export function PipelineReportFormView() {
   // grid; rows persist as the ptmProbeRows JSON header field.
   function updatePtmProbe(idx: number, patch: Partial<PtmProbeEntry>) {
     const probes = parsePtmProbes(header.ptmProbeRows);
+    const angleBefore = String(probes[idx]?.probeAngle ?? "");
     probes[idx] = { ...probes[idx], ...patch };
     // Changing the probe type resets a now-invalid angle (LW→0°, SW→45°)
     // unless the stored angle is already valid for the new type.
@@ -7980,6 +7981,14 @@ export function PipelineReportFormView() {
       if (!angles.includes(probes[idx].probeAngle)) {
         probes[idx].probeAngle = angles[0];
       }
+    }
+    // Probe Angle → Serial No. auto-mapping (client request 2026-12-30):
+    // whenever the row's angle changes (picked directly or reset by the
+    // type switch), its mapped probe serial number is populated; the field
+    // stays editable for manual correction and unmapped angles never touch it.
+    if (String(probes[idx].probeAngle) !== angleBefore) {
+      const mapped = wsProbeNoForAngle(probes[idx].probeAngle);
+      if (mapped) probes[idx].serialNo = mapped;
     }
     updateHeader("ptmProbeRows", JSON.stringify(probes));
   }
@@ -9471,13 +9480,27 @@ export function PipelineReportFormView() {
                     </td>
                     <td className="px-2 py-1.5">
                       {/* Make / Model: the shared restricted instrument
-                          dropdowns (Olympus / Modsonic + the four models)
-                          with an Other / Custom free-text entry — identical
-                          to the Vessel UT parameters. Serial stays free text. */}
+                          dropdowns (Olympus / Modsonic / Cygnus + the
+                          standard models) with an Other / Custom free-text
+                          entry — identical to the Vessel UT parameters.
+                          Serial stays free text; selecting a mapped model
+                          fills it automatically. */}
                       {fieldKey === "ptmEquipmentMake" || fieldKey === "ptmEquipmentModel" ? (
                         <ConsumableSelector
                           value={header[fieldKey]}
-                          onChange={(v) => updateHeader(fieldKey, v)}
+                          onChange={(v) => {
+                            // Model → serial auto-mapping (client request
+                            // 2026-12-30): selecting / changing the
+                            // equipment model immediately populates its
+                            // mapped serial number — the field stays
+                            // editable for manual correction, and custom
+                            // models never touch it.
+                            if (fieldKey === "ptmEquipmentModel") {
+                              const mapped = wsSerialForInstrument(v);
+                              if (mapped) updateHeader("ptmEquipmentSerialNo", mapped);
+                            }
+                            updateHeader(fieldKey, v);
+                          }}
                           options={fieldKey === "ptmEquipmentMake" ? WS_MACHINE_MAKES : WS_MACHINE_MODELS}
                           placeholder="Select"
                           customPrompt={fieldKey === "ptmEquipmentMake" ? "Enter machine make" : "Enter model"}
@@ -11916,11 +11939,24 @@ export function PipelineReportFormView() {
                         {/* Make / Model: the Piping Weld Scan instrument
                             dropdowns (shared WS_MACHINE_MAKES / WS_MACHINE_
                             MODELS lists) with an Other / Custom free-text
-                            entry; Serial Number stays free text. */}
+                            entry; Serial Number stays free text, and
+                            selecting a mapped model fills it automatically. */}
                         {fieldKey === "vutmEquipmentMake" || fieldKey === "vutmEquipmentModel" ? (
                           <ConsumableSelector
                             value={header[fieldKey]}
-                            onChange={(v) => updateHeader(fieldKey, v)}
+                            onChange={(v) => {
+                              // Model → serial auto-mapping (client request
+                              // 2026-12-30): selecting / changing the
+                              // equipment model immediately populates its
+                              // mapped serial number — the field stays
+                              // editable for manual correction, and custom
+                              // models never touch it.
+                              if (fieldKey === "vutmEquipmentModel") {
+                                const mapped = wsSerialForInstrument(v);
+                                if (mapped) updateHeader("vutmEquipmentSerialNo", mapped);
+                              }
+                              updateHeader(fieldKey, v);
+                            }}
                             options={fieldKey === "vutmEquipmentMake" ? WS_MACHINE_MAKES : WS_MACHINE_MODELS}
                             placeholder="Select"
                             customPrompt={fieldKey === "vutmEquipmentMake" ? "Enter machine make" : "Enter model"}
@@ -15354,7 +15390,19 @@ export function PipelineReportFormView() {
                         {fieldKey === "tutmEquipmentMake" || fieldKey === "tutmEquipmentModel" ? (
                           <ConsumableSelector
                             value={header[fieldKey]}
-                            onChange={(v) => updateHeader(fieldKey, v)}
+                            onChange={(v) => {
+                              // Model → serial auto-mapping (client request
+                              // 2026-12-30): selecting / changing the
+                              // equipment model immediately populates its
+                              // mapped serial number — the field stays
+                              // editable for manual correction, and custom
+                              // models never touch it.
+                              if (fieldKey === "tutmEquipmentModel") {
+                                const mapped = wsSerialForInstrument(v);
+                                if (mapped) updateHeader("tutmEquipmentSerialNo", mapped);
+                              }
+                              updateHeader(fieldKey, v);
+                            }}
                             options={fieldKey === "tutmEquipmentMake" ? WS_MACHINE_MAKES : WS_MACHINE_MODELS}
                             placeholder="Select"
                             customPrompt={fieldKey === "tutmEquipmentMake" ? "Enter machine make" : "Enter model"}
@@ -20354,17 +20402,23 @@ interface ConsumableOption {
 export const WS_MACHINE_MAKES = [
   { value: "Olympus", label: "Olympus" },
   { value: "Modsonic", label: "Modsonic" },
+  // Cygnus (client request 2026-12-30) — appended after the existing makes;
+  // "Other / Custom" still covers any other manufacturer.
+  { value: "Cygnus", label: "Cygnus" },
 ];
 export const WS_MACHINE_MODELS = [
   // The four models written on the handwritten reference sheet (EPOCH 600 →
-  // 130491802, EPOCH 650 → 160233008, Arjun 30 → AJ0229-0118, Einstein II
-  // DGS → E3012-0611). "Other / Custom" reveals a free-text input; legacy
-  // saved values that no longer match a preset open in Custom mode with
-  // their stored text, so nothing is lost.
+  // 130491862, EPOCH 650 → 160233008, Arjun 30 → AJ30229-0118, Einstein II
+  // DGS → E3012-0611) plus the two UT thickness-gauge models added on
+  // 2026-12-30 (Olympus 45MG and Cygnus 4+). "Other / Custom" reveals a
+  // free-text input; legacy saved values that no longer match a preset open
+  // in Custom mode with their stored text, so nothing is lost.
   { value: "EPOCH 600", label: "EPOCH 600" },
   { value: "EPOCH 650", label: "EPOCH 650" },
   { value: "Arjun 30", label: "Arjun 30" },
   { value: "Einstein II DGS", label: "Einstein II DGS" },
+  { value: "45MG", label: "45MG" },
+  { value: "4+", label: "4+" },
 ];
 
 // ─── Weld Scan instrument / probe auto-mapping (client request 2026-12-29) ───
@@ -20377,21 +20431,21 @@ export const WS_MACHINE_MODELS = [
 // (uppercase, all non-alphanumerics stripped) so "Arjun 30", "Arjun-30" and
 // "arjun 30" all match, and "Einstein II" / "Einstein II DGS" both map.
 const WS_INSTRUMENT_SERIAL_MAP: Record<string, string> = {
+  // Serial numbers per the client's standard equipment list (2026-12-30);
+  // the Arjun 30 serial was corrected to AJ30229-0118.
   EPOCH600: "130491862",
   EPOCH650: "160233008",
-  ARJUN30: "AJ0229-0118",
+  ARJUN30: "AJ30229-0118",
   EINSTEINII: "E3012-0611",
   EINSTEINIIDGS: "E3012-0611",
 };
 const WS_PROBE_NUMBER_MAP: Record<string, string> = {
+  // Probe serial numbers per the client's standard probe list (2026-12-30);
+  // the 70° serial is the clean value 01806828.
   "45": "2401246",
   "0": "726482018",
   "60": "69837201",
-  // 70° — handwritten reference: the readable characters plus the final
-  // "R" suffix are preserved verbatim. The unclear overwritten character is
-  // NOT invented or guessed — the "?" marks its position so the field (which
-  // stays fully editable) can be corrected by hand.
-  "70": "01806828?R",
+  "70": "01806828",
 };
 function normalizeWsInstrumentKey(v: string): string {
   return String(v ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");

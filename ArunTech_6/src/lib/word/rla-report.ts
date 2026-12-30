@@ -438,6 +438,21 @@ export async function generateRlaReportWord(
 
   // ═══ COVER BLOCKS (page 1) ═══
   const cover: Block[] = [];
+  // DD/MM/YYYY (slice-only, same rule as the shared fmtReportDateDMY).
+  // User-typeable dates may hold any text (a typed DD/MM/YYYY string or an
+  // unparseable value) — those print as typed, never crash the export.
+  const rlaDmyWord = (v: string): string => {
+    const raw = String(v ?? "").trim();
+    if (!raw) return "\u2014";
+    if (/^\d{4}-\d{2}-\d{2}/.test(raw)) {
+      return `${raw.slice(8, 10)}/${raw.slice(5, 7)}/${raw.slice(0, 4)}`;
+    }
+    if (/^\d{2}\/\d{2}\/\d{4}$/.test(raw)) return raw;
+    const parsed = new Date(raw);
+    if (Number.isNaN(parsed.getTime())) return raw;
+    const iso = parsed.toISOString();
+    return `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+  };
   {
     // Logo band — service logo | company + report title + equipment | client
     // logo, NO borders (the PDF cover draws the same arrangement).
@@ -449,8 +464,14 @@ export async function generateRlaReportWord(
         [{ text: REPORT_COMPANY_NAME, bold: true, sizeHalfPt: Math.round(REPORT_COMPANY_FONT_PT * 2), color: REPORT_COMPANY_BLUE.replace("#", "").toUpperCase() }],
         { align: "center", lineTwip: ptToTwip(REPORT_COMPANY_FONT_PT + 2) },
       ),
+      // Tank header order: company name → "Remaining Life Assessment"
+      // equipment heading → report title.
       par(
-        [{ text: RLA_REPORT_TITLE, bold: true, sizeHalfPt: Math.round(REPORT_TITLE_FONT_PT * 2) }],
+        [{ text: "Remaining Life Assessment", bold: true, sizeHalfPt: Math.round(14 * 2), color: "1F2937" }],
+        { align: "center", lineTwip: ptToTwip(16) },
+      ),
+      par(
+        [{ text: "Piping Remaining Life Assessment Report", bold: true, sizeHalfPt: Math.round(REPORT_TITLE_FONT_PT * 2) }],
         { align: "center", lineTwip: ptToTwip(REPORT_TITLE_FONT_PT + 2), afterTwip: ptToTwip(4) },
       ),
     ];
@@ -474,29 +495,103 @@ export async function generateRlaReportWord(
         ],
       }],
     } as TableBlock);
-    // Two editable caption lines ABOVE the equipment image (line 1 =
-    // Equipment Name, line 2 = equipment description / title) — rich text
-    // with the shared formatting (bold / italic / colour / gold highlight /
-    // alignment). NO client/report details table and NO sign-off boxes on
-    // the first page (explicit client request).
-    cover.push(spacer(8));
-    for (const cap of [state.frontCaption1, state.frontCaption2]) {
-      const capSegs = richSegs(cap.value);
-      if (capSegs) pushRichInto(cover, capSegs, "center");
-    }
+    // ── RLA Tank cover structure: TWO bordered rich-text title boxes (Box 1
+    //    Equipment Name, Box 2 Equipment Description / Title) directly above
+    //    the reference diagram, then the diagram inside a FIXED standard
+    //    container (Portrait / Landscape selected in the editor; ≈A4 aspect
+    //    ratio; aspect-fit — never stretched or cropped), then the common
+    //    three-box sign-off band. The three-column spacer rows centre the
+    //    narrow (portrait) content.
+    const wantPortrait = state.mainImageLayout === "PORTRAIT";
+    const usableWPt = CONTENT_W / 20; // twips → pt
+    const contWPt = wantPortrait ? Math.min(280, usableWPt) : usableWPt;
+    const contHPt = wantPortrait ? 380 : Math.min(Math.round(usableWPt / 1.414), 330);
+    const contWTw = ptToTwip(contWPt);
+    const sideWTw = Math.max(0, Math.floor((CONTENT_W - contWTw) / 2));
+    const emptySideCell = (): CellSpec => ({
+      wTwip: sideWTw,
+      children: [par([{ text: "" }], { lineTwip: ptToTwip(RICH_LINE_H) })],
+    });
+    const rleCapParBlocks = (capVal: string): ParBlock[] => {
+      const segs = parseRt1(capVal);
+      const out: ParBlock[] = [];
+      if (!segs || segs.length === 0) return out;
+      for (const seg of segs) {
+        const size = seg.s && seg.s > 0 ? Math.max(14, Math.round(BODY_HALF * seg.s)) : BODY_HALF;
+        const chunks = (seg.t ?? "").split("\n");
+        for (const chunk of chunks) {
+          out.push(par(
+            [{
+              text: chunk,
+              bold: seg.b, italics: seg.i, underline: seg.u,
+              color: seg.c ? seg.c.replace("#", "").toUpperCase() : "000000",
+              highlight: seg.h, sizeHalfPt: size,
+            }],
+            { align: "center", lineTwip: ptToTwip(RICH_LINE_H), afterTwip: ptToTwip(2) },
+          ));
+        }
+      }
+      return out;
+    };
     cover.push(spacer(6));
-    // Main image — framed and centered, aspect ratio preserved (never
-    // stretched or cropped), the same quiet placeholder when absent.
-    if (mainImage) {
-      cover.push(imageFrame(mainImage, MAIN_IMG_MAX_W, MAIN_IMG_MAX_H));
-    } else {
-      cover.push(placeholderFrame(
-        state.mainImagePath
-          ? "[The main image could not be embedded]"
-          : "Main image will appear here — upload one from the RLA editor.",
-        470,
-      ));
+    // Box 1 + Box 2 — bordered, container width, centred, height-adaptive.
+    for (const cap of [state.frontCaption1.value, state.frontCaption2.value]) {
+      const kids = rleCapParBlocks(cap);
+      cover.push({
+        kind: "table",
+        colWidths: [sideWTw, contWTw, sideWTw],
+        borders: "none",
+        rows: [{
+          cantSplit: true,
+          cells: [
+            emptySideCell(),
+            {
+              wTwip: contWTw,
+              borderHex: "999999",
+              children: kids.length ? kids : [par([{ text: "" }], { lineTwip: ptToTwip(RICH_LINE_H) })],
+            },
+            emptySideCell(),
+          ],
+        }],
+      } as TableBlock);
+      cover.push(spacer(3));
     }
+    cover.push(spacer(2));
+    // The reference diagram inside its fixed standard container — centred,
+    // aspect-fit (never stretched or cropped), or the same quiet
+    // placeholder the PDF cover shows before the first upload.
+    const rleImgKids: (ParBlock | ImageBlock)[] = mainImage
+      ? [{ kind: "image", img: mainImage, maxWPt: contWPt - 16, maxHPt: contHPt - 16, align: "center" } as ImageBlock]
+      : [par(
+          [{ text: "Equipment image will appear here \u2014 upload a primary inspection photo from the editor.", sizeHalfPt: BODY_HALF, color: "999999" }],
+          { align: "center", lineTwip: ptToTwip(RICH_LINE_H) },
+        )];
+    cover.push({
+      kind: "table",
+      colWidths: [sideWTw, contWTw, sideWTw],
+      borders: "none",
+      rows: [{
+        exactHeightTwip: ptToTwip(contHPt),
+        cantSplit: true,
+        cells: [
+          emptySideCell(),
+          { wTwip: contWTw, borderHex: "999999", children: rleImgKids },
+          emptySideCell(),
+        ],
+      }],
+    } as TableBlock);
+    cover.push(spacer(6));
+    // First-page sign-off — the shared commonSignOffWordBlocks builder,
+    // the SAME three-box bordered layout the Tank RLA cover prints.
+    cover.push(...commonSignOffWordBlocks({
+      roles: [
+        { label: "Inspected By", name: state.inspectedBy.name, designation: state.inspectedBy.designation, date: rlaDmyWord(state.inspectedBy.date), scan: signImgs[0] },
+        { label: "Reviewed By", name: state.reviewedBy.name, designation: state.reviewedBy.designation, date: rlaDmyWord(state.reviewedBy.date), scan: signImgs[1] },
+        { label: "Approved By", name: state.approvedBy.name, designation: state.approvedBy.designation, date: rlaDmyWord(state.approvedBy.date), scan: signImgs[2] },
+      ],
+      contentWTwip: CONTENT_W,
+      sizeHalfPt: BODY_HALF,
+    }));
   }
 
   // ═══ BODY BLOCKS (pages 3+) — built first so the ToC rows are known ═══
@@ -552,7 +647,9 @@ export async function generateRlaReportWord(
   };
   // Plan-aware numbered heading (0 = 16 pt, 1 = 14.5 pt, 2 = 12.5 pt bold).
   const planHeading = (entry: RlaSectionPlanEntry, gapBefore = 0): void => {
-    const text = `${entry.num}. ${entry.title}`;
+    // Tank numbering shapes: main "N. Title" (dot), subs "N.x Title".
+    const text =
+      entry.level === 0 ? `${entry.num}. ${entry.title}` : `${entry.num} ${entry.title}`;
     if (entry.level === 0) mainHeading(text, gapBefore);
     else if (entry.level === 1) subHeading(text, gapBefore);
     else subSubHeading(text, gapBefore);
@@ -655,6 +752,173 @@ export async function generateRlaReportWord(
   // Stored references resolve through resolveStoredFile; a reference whose
   // file is genuinely missing prints an explicit notice instead of silently
   // vanishing from the report.
+  // ═══ 1. API 570 SUITABILITY FOR CONTINUED SERVICE CERTIFICATION + ═══
+  // ═══ 1.1 INSPECTION STATUS AND INSPECTOR SIGNATURE — the RLA Tank front
+  //     certification section with the piping standard (API 570 replacing
+  //     API 653), reproduced like the PDF: "To whom so ever it may
+  //     concern", the Date of Certification + the information lines, the
+  //     rich certification body, the status statement, the
+  //     Particulars/Details table and the signature/stamp area. ═══
+  const apiCertEntry = take("apiCert");
+  const inspectionStatusEntry = take("inspectionStatus");
+  if (apiCertEntry) {
+    mainHeading(`${apiCertEntry.num}. ${apiCertEntry.title}`, 0);
+    pushToc(apiCertEntry);
+    bodyBlocks.push(par(
+      [{ text: "To whom so ever it may concern", bold: true, sizeHalfPt: BODY_HALF, color: "000000" }],
+      { lineTwip: ptToTwip(RICH_LINE_H) },
+    ));
+    bodyBlocks.push(spacer(2));
+    // Information lines — three columns at the SAME positions on every
+    // line (label | colon | value), the Tank layout.
+    const certDmyW = (iso: string): string => {
+      const t = String(iso ?? "").trim();
+      return /^\d{4}-\d{2}-\d{2}$/.test(t)
+        ? `${t.slice(8, 10)}/${t.slice(5, 7)}/${t.slice(0, 4)}`
+        : t;
+    };
+    const certInfoEntries: Array<{ label: string; value: string }> = [
+      { label: "Date of Certification", value: certDmyW(state.apiCert.dateOfCertification) },
+    ];
+    for (const f of state.apiCert.infoFields) {
+      if (f.locked || String(f.label ?? "").trim() || String(f.value ?? "").trim()) {
+        certInfoEntries.push({ label: String(f.label ?? ""), value: String(f.value ?? "") });
+      }
+    }
+    const certLabelWpt = Math.max(
+      10,
+      ...certInfoEntries.map((e) => textWidthPt(String(e.label).trim() || " ", BODY_HALF / 2, true)),
+    );
+    const certColonWpt = 10;
+    const certValueWpt = Math.max(40, USABLE_W - certLabelWpt - certColonWpt - 8);
+    const certInfoRows: RowSpec[] = certInfoEntries.map((e) => {
+      const cellPar = (text: string): ParBlock => par(
+        [{ text, sizeHalfPt: BODY_HALF, color: "000000" }],
+        { lineTwip: ptToTwip(RICH_LINE_H), afterTwip: ptToTwip(3) },
+      );
+      return {
+        cantSplit: true,
+        cells: [
+          { wTwip: ptToTwip(certLabelWpt), children: [cellPar(e.label)] },
+          { wTwip: ptToTwip(certColonWpt), children: [cellPar(":")] },
+          { wTwip: ptToTwip(certValueWpt), children: [cellPar(e.value)] },
+        ],
+      };
+    });
+    bodyBlocks.push({
+      kind: "table",
+      colWidths: [ptToTwip(certLabelWpt), ptToTwip(certColonWpt), ptToTwip(certValueWpt)],
+      borders: "none",
+      rows: certInfoRows,
+    } as TableBlock);
+    bodyBlocks.push(spacer(4));
+    const certBodySegs = richSegs(state.apiCert.body.value);
+    if (certBodySegs) pushRich(certBodySegs);
+    bodyBlocks.push(spacer(8));
+
+    if (inspectionStatusEntry) {
+      subHeading(`${apiCertEntry.num}.1 Inspection Status and Inspector Signature`, 0);
+      pushToc(inspectionStatusEntry);
+      const stmtSegs = richSegs(state.inspectionStatus.statement.value);
+      if (stmtSegs) pushRich(stmtSegs);
+      bodyBlocks.push(spacer(4));
+      const statusRows = state.inspectionStatus.rows.filter(
+        (r) => r.locked || String(r.particulars ?? "").trim() || String(r.details ?? "").trim(),
+      );
+      if (statusRows.length > 0) {
+        const pW = Math.round(USABLE_W * 0.42);
+        const dW = USABLE_W - pW;
+        const statusTableRows: RowSpec[] = [
+          {
+            header: true,
+            cantSplit: true,
+            cells: [
+              textParCell("Particulars", { wTwip: ptToTwip(pW), fill: "F1F4F9", bold: true, sizeHalfPt: BODY_HALF, borderHex: BORDER_GREY }, ptToTwip(CELL_LINE_H)),
+              textParCell("Details", { wTwip: ptToTwip(dW), fill: "F1F4F9", bold: true, sizeHalfPt: BODY_HALF, borderHex: BORDER_GREY }, ptToTwip(CELL_LINE_H)),
+            ],
+          },
+          ...statusRows.map((r) => {
+            const lines = Math.max(
+              wrapLinesPt(r.particulars || "—", pW - 2 * TABLE.cellPad, BODY_HALF / 2, r.locked).length,
+              wrapLinesPt(r.details || "—", dW - 2 * TABLE.cellPad, BODY_HALF / 2).length,
+            );
+            const rowH = Math.max(22, lines * CELL_LINE_H + 2 * TABLE.cellPad);
+            return {
+              exactHeightTwip: ptToTwip(rowH),
+              cantSplit: true,
+              cells: [
+                textParCell(r.particulars || "\u2014", { wTwip: ptToTwip(pW), bold: r.locked, sizeHalfPt: BODY_HALF, borderHex: BORDER_GREY }, ptToTwip(CELL_LINE_H)),
+                textParCell(r.details || "\u2014", { wTwip: ptToTwip(dW), sizeHalfPt: BODY_HALF, borderHex: BORDER_GREY }, ptToTwip(CELL_LINE_H)),
+              ],
+            };
+          }),
+        ];
+        bodyBlocks.push({
+          kind: "table",
+          colWidths: [ptToTwip(pW), ptToTwip(dW)],
+          rows: statusTableRows,
+          borders: "grid",
+        } as TableBlock);
+        bodyBlocks.push(spacer(8));
+      }
+      // Signature & stamp images side by side (each clamped inside its
+      // half column, aspect preserved), typeable details beneath.
+      const sigW = state.inspectionStatus.signature;
+      const halfWTw = Math.floor(CONTENT_W / 2);
+      const sigHalfWpt = Math.floor(USABLE_W / 2);
+      const loadSig = async (path: string | null, scale: number): Promise<ImageBlock | null> => {
+        const resolved = path ? resolveStoredFile(path) : null;
+        if (!resolved) return null;
+        const img = await loadDocImage(resolved);
+        if (!img) return null;
+        return { kind: "image", img, maxWPt: sigHalfWpt * scale, maxHPt: 78 * scale, align: "center" } as ImageBlock;
+      };
+      const sigImgL = await loadSig(sigW.signaturePath, Math.min(1.6, Math.max(0.3, sigW.sigScale)));
+      const sigImgR = await loadSig(sigW.stampPath, Math.min(1.6, Math.max(0.3, sigW.stampScale)));
+      bodyBlocks.push({
+        kind: "table",
+        colWidths: [halfWTw, halfWTw],
+        borders: "grid",
+        rows: [
+          {
+            exactHeightTwip: ptToTwip(92),
+            cells: [
+              { wTwip: halfWTw, children: [sigImgL ?? par([{ text: "" }], { lineTwip: ptToTwip(RICH_LINE_H) })] },
+              { wTwip: halfWTw, children: [sigImgR ?? par([{ text: "" }], { lineTwip: ptToTwip(RICH_LINE_H) })] },
+            ],
+          },
+          {
+            cells: [
+              { wTwip: halfWTw, children: [
+                par([{ text: `Name: ${sigW.inspectorName || ""}`, sizeHalfPt: BODY_HALF, color: "000000" }], { lineTwip: ptToTwip(RICH_LINE_H) }),
+                par([{ text: `Designation: ${sigW.designation || ""}`, sizeHalfPt: BODY_HALF, color: "000000" }], { lineTwip: ptToTwip(RICH_LINE_H) }),
+              ] },
+              { wTwip: halfWTw, children: [
+                par([{ text: `Certificate No.: ${sigW.certificateNumber || ""}`, sizeHalfPt: BODY_HALF, color: "000000" }], { lineTwip: ptToTwip(RICH_LINE_H) }),
+              ] },
+            ],
+          },
+        ],
+      } as TableBlock);
+      bodyBlocks.push(spacer(8));
+    }
+  }
+
+  // ═══ 2. RESULT AND CONCLUSION · 3. OBSERVATION AND SUMMARY — the RLA
+  //     Tank order: the findings follow the API certification. ═══
+  const resultEntry = take("result");
+  if (resultEntry) {
+    planHeading(resultEntry, 4);
+    if (resultSegs) pushRich(resultSegs);
+    bodyBlocks.push(spacer(TABLE.blockGap));
+  }
+  const obsEntry = take("observationSummary");
+  if (obsEntry) {
+    planHeading(obsEntry, 8);
+    if (obsSegs) pushRich(obsSegs);
+    bodyBlocks.push(spacer(TABLE.blockGap));
+  }
+
   const drawingEntry = take("drawing");
   if (drawingEntry) {
     let first = true;
@@ -885,21 +1149,9 @@ export async function generateRlaReportWord(
     });
   }
 
-  // ── 4 RESULT · 5 OBSERVATION AND SUMMARY · 6 REMNANT LIFE SUMMARY — the
-  //    three headings ALWAYS print (6 is bare; the client provides its
-  //    table later) ──
-  const resultEntry = take("result");
-  if (resultEntry) {
-    planHeading(resultEntry, 4);
-    if (resultSegs) pushRich(resultSegs);
-    bodyBlocks.push(spacer(TABLE.blockGap));
-  }
-  const obsEntry = take("observationSummary");
-  if (obsEntry) {
-    planHeading(obsEntry, 8);
-    if (obsSegs) pushRich(obsSegs);
-    bodyBlocks.push(spacer(TABLE.blockGap));
-  }
+  // (Result and Conclusion / Observation and Summary moved to the FRONT —
+  // the RLA Tank order prints them as sections 2 and 3, directly after the
+  // API 570 certification; see the renderer above.)
 
   // ── PIPING SECTIONS (client workbook "LNG Line_UT Reading.xlsx") — the
   //    four client-specified sections in their exact order, immediately
@@ -1322,17 +1574,9 @@ export async function generateRlaReportWord(
     }
   }
 
-  // ═══ CERTIFICATES — the Tank-RLA-style certification flow (mirrors the
-  // PDF): ONE continuous sequence (Instrument Calibration certificates in
-  // upload order, then Inspector Certificates), a maximum of TWO
-  // certificates per page (uniform half-page slots), the category
-  // sub-heading with the first certificate of its category, each
-  // certificate under its own heading (never the uploaded filename) with
-  // its optional caption line, aspect ratio always preserved, multi-page
-  // PDF certificates continuing on their own full pages. No blank pages
-  // and no section at all when nothing was uploaded.
-  const certsEntry = take("certificates");
-  if (certsEntry && state.certificates.length > 0) {
+  // ═══ CERTIFICATE HELPERS — the closing sections above and the three
+  //     Tank-style certificate sections below share these definitions. ═══
+  {
     const CERT_SUBHEAD_H = 22;
     const CERT_HEADING_H = 18;
     const CERT_CAPTION_H = 18;
@@ -1441,38 +1685,127 @@ export async function generateRlaReportWord(
       return 0;
     };
 
-    planHeading(certsEntry, 4);
-    const flowCerts = [
-      ...state.certificates.filter((c) => c.category === "EQUIPMENT"),
-      ...state.certificates.filter((c) => c.category === "PERSONNEL"),
+  // ═══ CLOSING SECTIONS (the RLA Tank final pages) — Reference Documents ·
+  //     Scope of Work · Equipment Used · Calibration Standards · Personnel
+  //     Qualification and Certification, printed after Inspection
+  //     Photographs and before the certificates (mirrors the PDF). ═══
+  const referenceDocsEntry = take("referenceDocs");
+  if (referenceDocsEntry) {
+    planHeading(referenceDocsEntry, 4);
+    const activeRefs = state.closing.referenceDocs.rows.filter((r) => !r.deleted && r.text.trim() !== "");
+    if (activeRefs.length) {
+      bodyBlocks.push(gridTable(
+        ["Sl.No.", "Reference Document"],
+        [10, 90],
+        activeRefs.map((r, i) => [String(i + 1), r.text.trim()]),
+      ));
+    } else {
+      bodyBlocks.push(par(
+        [{ text: "No reference documents have been listed.", sizeHalfPt: BODY_HALF, color: "6B7280" }],
+        { lineTwip: ptToTwip(RICH_LINE_H), afterTwip: ptToTwip(6) },
+      ));
+    }
+    bodyBlocks.push(spacer(TABLE.blockGap));
+  }
+  const scopeOfWorkEntry = take("scopeOfWork");
+  if (scopeOfWorkEntry) {
+    planHeading(scopeOfWorkEntry, 4);
+    const segsSow = richSegs(state.closing.scopeOfWork.value);
+    if (segsSow) pushRich(segsSow);
+    else bodyBlocks.push(par(
+      [{ text: "No scope of work has been entered for this section.", sizeHalfPt: BODY_HALF, color: "6B7280" }],
+      { lineTwip: ptToTwip(RICH_LINE_H), afterTwip: ptToTwip(6) },
+    ));
+    bodyBlocks.push(spacer(TABLE.blockGap));
+  }
+  const equipmentUsedEntry = take("equipmentUsed");
+  if (equipmentUsedEntry) {
+    planHeading(equipmentUsedEntry, 4);
+    const segsEu = richSegs(state.closing.equipmentUsed.value);
+    if (segsEu) pushRich(segsEu);
+    else bodyBlocks.push(par(
+      [{ text: "No equipment details have been entered for this section.", sizeHalfPt: BODY_HALF, color: "6B7280" }],
+      { lineTwip: ptToTwip(RICH_LINE_H), afterTwip: ptToTwip(6) },
+    ));
+    bodyBlocks.push(spacer(TABLE.blockGap));
+  }
+  const calibrationStandardsEntry = take("calibrationStandards");
+  if (calibrationStandardsEntry) {
+    planHeading(calibrationStandardsEntry, 4);
+    const segsCs = richSegs(state.closing.calibrationStandards.value);
+    if (segsCs) pushRich(segsCs);
+    else bodyBlocks.push(par(
+      [{ text: "No calibration standards have been entered for this section.", sizeHalfPt: BODY_HALF, color: "6B7280" }],
+      { lineTwip: ptToTwip(RICH_LINE_H), afterTwip: ptToTwip(6) },
+    ));
+    bodyBlocks.push(spacer(TABLE.blockGap));
+  }
+  const personnelEntry = take("personnel");
+  if (personnelEntry) {
+    planHeading(personnelEntry, 4);
+    const personnel = state.closing.personnel.length
+      ? state.closing.personnel
+      : [{ id: "e1", name: "", position: "", qualification: "" }];
+    bodyBlocks.push(gridTable(
+      ["Sl.No.", "Name", "Position", "Qualification"],
+      [8, 24, 34, 34],
+      personnel.map((p, i) => [String(i + 1), p.name || "\u2014", p.position || "\u2014", p.qualification || "\u2014"]),
+    ));
+    bodyBlocks.push(spacer(TABLE.blockGap));
+  }
+
+  // ═══ CERTIFICATES — the RLA Tank three-section presentation (mirrors the
+  // PDF): API 570 Inspector Certificate · ASNT NDT UT Level 2 Certificates ·
+  // Inspection UT Instrument Calibration Certificate, two certificates per
+  // page in uniform half-page slots, an empty category printing its heading
+  // and note inline. ═══
+  if (state.certificates.length > 0) {
+    const tankCertGroups: Array<{
+      entry: RlaSectionPlanEntry | null;
+      title: string;
+      certs: RlaCertificate[];
+    }> = [
+      {
+        entry: take("certApi570"),
+        title: "API 570 Inspector Certificate",
+        certs: state.certificates.filter(
+          (c) => c.category === "PERSONNEL" && /^api\s*570/i.test(c.title || ""),
+        ),
+      },
+      {
+        entry: take("certNdt"),
+        title: "ASNT NDT UT Level 2 Certificates",
+        certs: state.certificates.filter(
+          (c) => c.category === "PERSONNEL" && !/^api\s*570/i.test(c.title || ""),
+        ),
+      },
+      {
+        entry: take("certInstrument"),
+        title: "Inspection UT Instrument Calibration Certificate",
+        certs: state.certificates.filter((c) => c.category === "EQUIPMENT"),
+      },
     ];
-    const pendingSectionHeads: Record<string, boolean> = { EQUIPMENT: true, PERSONNEL: true };
-    const sectionHeadingFor = (c: RlaCertificate): string | null => {
-      if (!pendingSectionHeads[c.category]) return null;
-      pendingSectionHeads[c.category] = false;
-      return c.category === "EQUIPMENT" ? "Instrument Calibration" : "Inspector Certificates";
-    };
-    let idx = 0;
-    while (idx < flowCerts.length) {
-      // A fresh page holds two uniform half-page slots; the first page of
-      // the section already carries the plan heading.
-      const slotH = Math.floor((CONTENT_H_PT - CERT_SLOT_OVERHEAD) / 2) - 10;
-      const first = flowCerts[idx];
-      const extraPages = await pushCertSlot(bodyBlocks, first, slotH, sectionHeadingFor(first));
-      idx += 1;
-      if (extraPages > 0) {
-        // The multi-page certificate continued on its own pages — the next
-        // certificate starts on a fresh page.
-        if (idx < flowCerts.length) bodyBlocks.push(pageBreak());
+    for (const g of tankCertGroups) {
+      if (!g.entry) continue;
+      planHeading(g.entry, 4);
+      if (g.certs.length === 0) {
+        bodyBlocks.push(par(
+          [{ text: "No certificates of this category have been uploaded.", sizeHalfPt: BODY_HALF, color: "6B7280" }],
+          { lineTwip: ptToTwip(RICH_LINE_H), afterTwip: ptToTwip(6) },
+        ));
+        bodyBlocks.push(spacer(TABLE.blockGap));
         continue;
       }
-      if (idx < flowCerts.length) {
-        const second = flowCerts[idx];
-        await pushCertSlot(bodyBlocks, second, slotH, sectionHeadingFor(second));
-        idx += 1;
+      for (const cert of g.certs) {
+        const slotH = Math.floor((CONTENT_H_PT - CERT_SLOT_OVERHEAD) / 2) - 10;
+        const extraPages = await pushCertSlot(bodyBlocks, cert, slotH, null);
+        if (extraPages > 0 && g.certs.indexOf(cert) < g.certs.length - 1) {
+          bodyBlocks.push(pageBreak());
+        }
       }
-      if (idx < flowCerts.length) bodyBlocks.push(pageBreak());
+      bodyBlocks.push(pageBreak());
     }
+  }
   }
   const hasBody = plan.length > 0;
   // ═══ ToC rows — the SAME entry list the PDF's pushToc collects (hierarchical
@@ -1489,7 +1822,8 @@ export async function generateRlaReportWord(
     for (const e of tocEntries) {
       const pageStr = e.page > 0 ? String(e.page) : "";
       const pageW = textWidthPt(pageStr, BODY_PT, e.level === 0);
-      const label = `${e.num}. ${e.title}`;
+      // Tank numbering shapes: main "N. Title" (dot), subs "N.x Title".
+      const label = e.level === 0 ? `${e.num}. ${e.title}` : `${e.num} ${e.title}`;
       // Manual truncation keeps every entry on one line (the PDF's rule).
       const maxLabelW = USABLE_W - pageW - 30 - (e.level > 0 ? e.level * 16 : 0);
       let label2 = label;
@@ -1532,39 +1866,9 @@ export async function generateRlaReportWord(
   const partAfter = rlSliceStart >= 0 ? bodyBlocks.slice(rlSliceEnd) : [];
   body.push(...partBefore);
 
-  // ═══ SIGN-OFF — three equal-width bordered boxes (client request) ═══
-  // Inspected By / Reviewed By / Approved By with the uploaded signature
-  // scans, name, designation and date (— for empty fields). The boxes are
-  // the SHARED commonSignOffWordBlocks builder — the same look every
-  // report's Word export prints.
-  const signoffBlocks: Block[] = [];
-  {
-    // DD/MM/YYYY (slice-only, same rule as the shared fmtReportDateDMY).
-    // User-typeable dates may hold any text (a typed DD/MM/YYYY string or
-    // an unparseable value) — those print as typed, never crash the export.
-    const rlaDmy = (v: string) => {
-      const raw = String(v ?? "").trim();
-      if (!raw) return "\u2014";
-      if (/^\d{4}-\d{2}-\d{2}/.test(raw)) {
-        return `${raw.slice(8, 10)}/${raw.slice(5, 7)}/${raw.slice(0, 4)}`;
-      }
-      if (/^\d{2}\/\d{2}\/\d{4}$/.test(raw)) return raw;
-      const parsed = new Date(raw);
-      if (Number.isNaN(parsed.getTime())) return raw;
-      const iso = parsed.toISOString();
-      return `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
-    };
-    signoffBlocks.push(pageBreak());
-    signoffBlocks.push(...commonSignOffWordBlocks({
-      roles: [
-        { label: "Inspected By", name: state.inspectedBy.name, designation: state.inspectedBy.designation, date: rlaDmy(state.inspectedBy.date), scan: signImgs[0] },
-        { label: "Reviewed By", name: state.reviewedBy.name, designation: state.reviewedBy.designation, date: rlaDmy(state.reviewedBy.date), scan: signImgs[1] },
-        { label: "Approved By", name: state.approvedBy.name, designation: state.approvedBy.designation, date: rlaDmy(state.approvedBy.date), scan: signImgs[2] },
-      ],
-      contentWTwip: CONTENT_W,
-      sizeHalfPt: BODY_HALF,
-    }));
-  }
+  // (The sign-off moved to the COVER — the RLA Tank structure prints the
+  // common three-box sign-off band on the first page, directly below the
+  // reference diagram; see the cover blocks above.)
 
   // Each document part validates and corrects independently — the same IR
   // checks run on the same values, now per section. The LANDSCAPE part uses
@@ -1575,9 +1879,9 @@ export async function generateRlaReportWord(
     ? [
         { blocks: body, landscape: false },
         { blocks: partRl, landscape: true },
-        { blocks: [...partAfter, ...signoffBlocks], landscape: false },
+        { blocks: partAfter, landscape: false },
       ]
-    : [{ blocks: [...body, ...partAfter, ...signoffBlocks], landscape: false }];
+    : [{ blocks: [...body, ...partAfter], landscape: false }];
   for (const part of docParts) {
     const validation = validateAndCorrectBlocks(
       part.blocks,

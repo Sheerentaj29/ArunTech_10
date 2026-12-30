@@ -29,6 +29,7 @@ import {
   X,
   PenLine,
   Undo2,
+  ListPlus,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAutosave, readAutosaveBackup } from "@/hooks/use-autosave";
@@ -62,6 +63,18 @@ import { RichTextArea } from "@/components/rich-text";
 import { useAppStore } from "@/lib/store";
 import { apiFetch } from "@/lib/api-client";
 import { resolveClientLogo } from "@/lib/client-logo-mapping";
+// Standard equipment lists + model→serial auto-mapping (client request
+// 2026-12-30) — the SAME shared lists every other report's Equipment
+// Make / Model dropdowns use, so the options stay consistent across all
+// modules. Importing the constants from the pipeline view follows the
+// established pattern (metro-report-form-view does the same).
+import {
+  WS_MACHINE_MAKES,
+  WS_MACHINE_MODELS,
+  wsSerialForInstrument,
+} from "./pipeline-report-form-view";
+const UT_GOV_EQUIPMENT_MAKES: readonly string[] = WS_MACHINE_MAKES.map((m) => m.label);
+const UT_GOV_EQUIPMENT_MODELS: readonly string[] = WS_MACHINE_MODELS.map((m) => m.label);
 import {
   defaultUtGovFormState,
   normalizeUtGovFormState,
@@ -69,8 +82,11 @@ import {
   blankNozzleRow,
   blankPipeRow,
   blankObservedRow,
+  blankObservedRowForComponent,
   blankReadingRow,
   blankStandardRow,
+  nextUtGovComponentIndex,
+  renumberUtGovObservedRows,
   utGovMinThickness,
   utGovWallLossPct,
   utGovDifference,
@@ -88,6 +104,7 @@ import {
   UT_GOV_METHOD_OPTIONS,
   UT_GOV_COUPLANT_OPTIONS,
   UT_GOV_SURFACE_FINISH_OPTIONS,
+  UT_GOV_COMPONENT_TYPES,
   utGovDesignCodeOptions,
   utGovInspectionCodeOptions,
   isUtGovReportType,
@@ -418,17 +435,30 @@ function UtGovSignatureSlot({ title, photo, reportId, onFile, onRemove }: {
 // FIXED as a suffix the user cannot delete — the unit never travels inside
 // the stored value (the PDF prints it exactly where the reference prints it).
 function UtGovChoiceInput({
-  value, options, onChange, placeholder, allowEmpty = true,
+  value, options, onChange, placeholder, allowEmpty = true, triggerClassName = "h-8 w-[130px] shrink-0 text-sm",
 }: {
   value: string;
   options: readonly string[];
   onChange: (v: string) => void;
+  /** Optional width/style override for the dropdown trigger (compact table rows). */
+  triggerClassName?: string;
   placeholder?: string;
   allowEmpty?: boolean;
 }) {
   // Custom mode is local: picking "Custom" swaps the dropdown for a text
   // input that holds the value itself — no sentinel ever reaches storage.
   const [customMode, setCustomMode] = useState(value !== "" && !options.includes(value));
+  // Keep custom mode in sync when the value arrives / changes externally
+  // (e.g. an existing report loads with a make / model that is not one of
+  // the preset options) — the custom input then shows the saved text
+  // instead of the placeholder, so nothing looks lost after reopening.
+  // An EMPTY value never flips the mode: picking "Custom" clears the value
+  // and must keep the custom input open for typing.
+  useEffect(() => {
+    if (value === "") return;
+    setCustomMode(!options.includes(value));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value, options]);
   // Empty value → the "Select" placeholder shows (no silent first-option
   // fallback); the "—" item stays available as an explicit no-selection.
   const selected = customMode ? UT_GOV_CUSTOM : value;
@@ -442,7 +472,7 @@ function UtGovChoiceInput({
           else { setCustomMode(false); onChange(v); }
         }}
       >
-        <SelectTrigger className="h-8 w-[130px] shrink-0 text-sm"><SelectValue placeholder={placeholder ?? "Select"} /></SelectTrigger>
+        <SelectTrigger className={triggerClassName}><SelectValue placeholder={placeholder ?? "Select"} /></SelectTrigger>
         <SelectContent>
           {allowEmpty && <SelectItem value="__none__">—</SelectItem>}
           {options.map((o) => <SelectItem key={o} value={o}>{o}</SelectItem>)}
@@ -530,6 +560,16 @@ export function UtGovReportFormView() {
   const [inspectionDate, setInspectionDate] = useState("");
   const [inspectorName, setInspectorName] = useState("");
   const [approvedAt, setApprovedAt] = useState<string | null>(null);
+
+  // ── Section 5.1 component row generation (Piping UT) ── the Component
+  //    Type dropdown + Number of Rows input above the UT Thickness
+  //    Measurement table. Selected type + typed count generate exactly that
+  //    many rows with sequential component IDs (Shell → S1…, Roof Plate →
+  //    RP1…, Nozzle → N1…, Pipe → P1…); previously generated rows of other
+  //    types are kept, and the count input clears so another type can be
+  //    generated immediately.
+  const [componentType, setComponentType] = useState<string>(UT_GOV_COMPONENT_TYPES[0]?.label ?? "Pipe");
+  const [componentRowCount, setComponentRowCount] = useState("");
 
   // ── wizard + saves ──
   const [step, setStep] = useState(1);
@@ -889,8 +929,27 @@ export function UtGovReportFormView() {
   function removeObservedRow(id: string) {
     setForm((f) => {
       if (f.observedRows.length <= 1) return f;
-      return { ...f, observedRows: f.observedRows.filter((r) => r.id !== id) };
+      // Deleted row → the remaining generated rows renumber within their
+      // component type (deleting S2 out of S1–S3 leaves S1, S2); manual /
+      // Add-Row rows are never touched.
+      return { ...f, observedRows: renumberUtGovObservedRows(f.observedRows.filter((r) => r.id !== id)) };
     });
+  }
+  // ── 5.1 component row generation (Piping UT) ── exactly the requested
+  //    number of rows for the selected Component Type, sequential component
+  //    IDs continuing each type's existing group, previously generated rows
+  //    kept, and the Number of Rows input cleared afterwards.
+  function generateComponentRows() {
+    const count = Math.floor(Number(componentRowCount));
+    if (!Number.isFinite(count) || count < 1) return;
+    setForm((f) => {
+      const start = nextUtGovComponentIndex(f.observedRows, componentType);
+      const rows = Array.from({ length: count }, (_, i) =>
+        blankObservedRowForComponent(componentType, start + i),
+      );
+      return { ...f, observedRows: renumberUtGovObservedRows([...f.observedRows, ...rows]) };
+    });
+    setComponentRowCount("");
   }
 
   function addReadingRow() {
@@ -1617,6 +1676,67 @@ export function UtGovReportFormView() {
             {/* ─── 5.1 Observed Thickness Measurement Data ─── */}
             <div className="space-y-2">
               <h4 className="text-sm font-semibold">5.1 Observed Thickness Measurement Data</h4>
+              {/* ── Component Type + Number of Rows generation (Piping UT) ──
+                  directly above the measurement table: pick a component
+                  type, type the number of rows, Generate appends exactly
+                  that many rows with sequential component IDs (Shell → S1…,
+                  Roof Plate → RP1…, Nozzle → N1…, Pipe → P1…) while keeping
+                  previously generated rows; the count clears afterwards so
+                  another type can be generated right away. */}
+              {variant === UT_GOV_PIPING ? (
+                <div className="flex flex-wrap items-end gap-3 rounded-md border bg-zinc-50/60 p-3">
+                  <div className="space-y-1">
+                    <Label className="text-xs font-semibold">Component Type</Label>
+                    <Select value={componentType} onValueChange={setComponentType}>
+                      <SelectTrigger className="h-9 w-52 text-sm">
+                        <SelectValue placeholder="Select component type" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {UT_GOV_COMPONENT_TYPES.map((t) => (
+                          <SelectItem key={t.label} value={t.label}>
+                            {t.label} ({t.prefix}1, {t.prefix}2…)
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs font-semibold">Number of Rows</Label>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={200}
+                      value={componentRowCount}
+                      inputMode="numeric"
+                      placeholder="e.g. 5"
+                      className="h-9 w-32 text-sm"
+                      onChange={(e) => setComponentRowCount(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          generateComponentRows();
+                        }
+                      }}
+                    />
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-9"
+                    disabled={!Number(componentRowCount) || Number(componentRowCount) < 1}
+                    onClick={generateComponentRows}
+                    title="Add exactly that many rows of the selected component type"
+                  >
+                    <ListPlus className="mr-1 h-4 w-4" /> Generate Rows
+                  </Button>
+                  <p className="w-full text-xs text-muted-foreground">
+                    Generating keeps the rows already in the table — each component type carries its
+                    own numbering (Shell S1, S2… · Roof Plate RP1, RP2… · Nozzle N1, N2… ·
+                    Pipe P1, P2…), deleting a row renumbers the remaining rows of that type, and
+                    Add Row still appends a blank row for manual entry.
+                  </p>
+                </div>
+              ) : null}
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[1240px] border text-sm">
                   <thead>
@@ -2030,9 +2150,37 @@ export function UtGovReportFormView() {
                     <td className="w-72 border bg-[#f1f4f9] px-3 py-2 font-semibold">Equip. Make / Model / Sr. No. / Cal. Due</td>
                     <td className="border px-2 py-1.5">
                       <div className="flex flex-wrap items-center gap-1">
-                        <Input value={form.parameters.equipmentMake} onChange={(e) => patchParameters({ equipmentMake: e.target.value })} className="h-8 w-36 text-sm" placeholder="Make" />
+                        {/* Make / Model (client request 2026-12-30): the
+                            standard equipment dropdowns (same shared lists as
+                            every other report) with a Custom free-text entry.
+                            Selecting a mapped model auto-fills its standard
+                            serial number; the serial stays free text and
+                            fully editable, and custom models never touch
+                            it. Stored values that match no option open in
+                            Custom mode with their text, so saved reports are
+                            never rewritten. */}
+                        <UtGovChoiceInput
+                          value={form.parameters.equipmentMake}
+                          options={UT_GOV_EQUIPMENT_MAKES}
+                          onChange={(v) => patchParameters({ equipmentMake: v })}
+                          placeholder="Make"
+                          triggerClassName="h-8 w-36 shrink-0 text-sm"
+                        />
                         <span className="text-xs text-muted-foreground">/</span>
-                        <Input value={form.parameters.equipmentModel} onChange={(e) => patchParameters({ equipmentModel: e.target.value })} className="h-8 w-28 text-sm" placeholder="Model" />
+                        <UtGovChoiceInput
+                          value={form.parameters.equipmentModel}
+                          options={UT_GOV_EQUIPMENT_MODELS}
+                          onChange={(v) => {
+                            // Model → serial auto-mapping: selecting /
+                            // changing the model populates its mapped serial
+                            // number (EPOCH 600 → 130491862, …); custom
+                            // models never touch the serial.
+                            const mapped = wsSerialForInstrument(v);
+                            patchParameters(mapped ? { equipmentModel: v, equipmentSerialNo: mapped } : { equipmentModel: v });
+                          }}
+                          placeholder="Model"
+                          triggerClassName="h-8 w-36 shrink-0 text-sm"
+                        />
                         <span className="text-xs text-muted-foreground">/</span>
                         <Input value={form.parameters.equipmentSerialNo} onChange={(e) => patchParameters({ equipmentSerialNo: e.target.value })} className="h-8 w-36 text-sm" placeholder="Sr. No." />
                         <span className="text-xs text-muted-foreground">/</span>

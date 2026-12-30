@@ -1,7 +1,14 @@
 // ─── PMI Report (Positive Material Identification) — form state library ───
-// REBUILD #4 (client request): the second step is now a set of INDEPENDENT
-// location-based tables. Every table:
+// REBUILD #5 (client request): Step 2 opens with exactly ONE table. The old
+// fixed trio (Work Shop / Bearing White Metal / Stores) is no longer the
+// default — additional tables appear only when the user clicks "Add Table".
+// Saved reports keep every table that carries data: a fixed group with NO
+// entered content (the old automatic default) is dropped on load so old
+// reports don't reopen with empty leftover tables; the Bearing (White
+// Metal) group and its Sn / Sb / Pb element set still load for any report
+// that actually has data in it.
 //
+// Every table:
 //   · carries its own EDITABLE "Location:" text box above it (nothing is
 //     hardcoded — the user types each location; new tables start empty),
 //   · shows exactly ONE two-level column header:
@@ -11,9 +18,8 @@
 //   · exposes × removal on the Heat Number and Description column headers
 //     (in addition to the alloy element columns) — removal is DISPLAY-only:
 //     the stored values are kept, restoring the column brings them back.
-//
-// The Bearing (White Metal) group keeps its own element set (Sn Sb Pb …) and
-// its static section title — it is not a location table and is unchanged.
+//   · every table after the first can be removed with "Remove Table" — the
+//     first table always remains.
 //
 // Column rules:
 //   · Sl. No. and Job Number are PERMANENT columns.
@@ -50,9 +56,10 @@ export type PmiElement = (typeof ALL_PMI_ELEMENTS)[number];
 /** Human-readable labels used by the Excel-import messages. */
 export const PMI_ELEMENT_LABELS: readonly string[] = ALL_PMI_ELEMENTS;
 
-// ── The alloy content groups. The three FIXED groups keep their stable
-//    keys (legacy data maps onto them); tables added with "Add Table" get
-//    generated keys, so the key space is a plain string. ──
+// ── The alloy content groups. The three FIXED keys are the stable home of
+//    LEGACY data (older builds always shipped those three tables); tables
+//    added with "Add Table" get generated keys, so the key space is a plain
+//    string. ──
 export type PmiGroupKey = string;
 export type PmiFixedGroupKey = "workshop" | "bearing" | "stores";
 export const PMI_GROUP_ORDER: readonly PmiFixedGroupKey[] = ["workshop", "bearing", "stores"];
@@ -164,7 +171,8 @@ export interface PmiFormState {
   toDate: string;
   approverName: string;
   approverDesignation: string;
-  // ── The three Alloy Content groups (print order preserved) ──
+  // ── The Alloy Content tables — exactly ONE by default; every further
+  //    table is user-added via "Add Table" (print order preserved) ──
   groups: PmiGroup[];
 }
 
@@ -196,7 +204,20 @@ function blankGroup(key: PmiFixedGroupKey): PmiGroup {
   };
 }
 
+/** REBUILD #5 (client request): Step 2 opens with exactly ONE table — a
+    single location-based table, ready for its Location and inspection
+    details. No Bearing White Metal or other extra tables are created
+    automatically; every further table appears only via "Add Table". The
+    table keeps the legacy "workshop" key so the Excel-import default
+    target stays valid. */
 export function defaultPmiGroups(): PmiGroup[] {
+  return [blankGroup("workshop")];
+}
+
+/** The historical fixed trio (Work Shop / Bearing / Stores) — ONLY used as
+    the migration base when loading blobs saved by the older builds, which
+    stored their data under those keys/labels. Never the default anymore. */
+function legacyFixedGroups(): PmiGroup[] {
   return PMI_GROUP_ORDER.map(blankGroup);
 }
 
@@ -318,7 +339,7 @@ function normRow(r: unknown): PmiRow {
     hardcoded decoration, never user data). */
 function groupsFromLegacyGroups(groups: unknown): PmiGroup[] | null {
   if (!Array.isArray(groups)) return null;
-  const out = defaultPmiGroups();
+  const out = legacyFixedGroups();
   let workshopSeen = false;
   let matched = false;
   for (const g of groups) {
@@ -508,6 +529,26 @@ export function normalizePmiFormState(input: unknown): PmiFormState {
     }
     g.rows = g.rows.slice(0, MAX_ROWS);
   }
+  // ── REBUILD #5: drop the old DEFAULT's empty leftovers. Reports saved by
+  //    the earlier builds always carried the fixed trio (Work Shop / Bearing
+  //    / Stores); tables the user never touched have no data, no location
+  //    and no column configuration — reopening them as "extra empty
+  //    tables" would violate the one-default-table layout. Only FIXED keys
+  //    are dropped (a user-added "Add Table" table, even a still-empty
+  //    one, is deliberate and always kept); at least one table always
+  //    remains. ──
+  const isFixedKey = (k: string): k is PmiFixedGroupKey =>
+    (PMI_GROUP_ORDER as readonly string[]).includes(k);
+  const groupHasContent = (g: PmiGroup): boolean =>
+    g.location.trim() !== "" ||
+    g.hiddenColumns.length > 0 ||
+    g.activeElements.length !== pmiGroupElements(g.key).length ||
+    g.rows.some((r) =>
+      r.jobNo !== "" || r.heatNo !== "" || r.description !== "" || r.alloy !== "" ||
+      Object.values(r.values).some((v) => v !== ""),
+    );
+  groups = groups.filter((g) => !isFixedKey(g.key) || groupHasContent(g));
+  if (groups.length === 0) groups = defaultPmiGroups();
   base.groups = groups;
   return base;
 }

@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/ui/password-input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -554,8 +555,7 @@ export function EmployeesView() {
               <>
                 <div className="space-y-2">
                   <Label>Password</Label>
-                  <Input
-                    type="password"
+                  <PasswordInput
                     autoComplete="new-password"
                     value={newPw}
                     onChange={(e) => setNewPw(e.target.value)}
@@ -564,8 +564,7 @@ export function EmployeesView() {
                 </div>
                 <div className="space-y-2">
                   <Label>Confirm Password</Label>
-                  <Input
-                    type="password"
+                  <PasswordInput
                     autoComplete="new-password"
                     value={newPw2}
                     onChange={(e) => setNewPw2(e.target.value)}
@@ -610,8 +609,7 @@ export function EmployeesView() {
           <div className="space-y-3">
             <div className="space-y-2">
               <Label>New Password</Label>
-              <Input
-                type="password"
+              <PasswordInput
                 autoComplete="new-password"
                 value={resetPw}
                 onChange={(e) => setResetPw(e.target.value)}
@@ -620,8 +618,7 @@ export function EmployeesView() {
             </div>
             <div className="space-y-2">
               <Label>Confirm New Password</Label>
-              <Input
-                type="password"
+              <PasswordInput
                 autoComplete="new-password"
                 value={resetPw2}
                 onChange={(e) => setResetPw2(e.target.value)}

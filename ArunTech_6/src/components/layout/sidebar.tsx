@@ -18,7 +18,7 @@ import { useAppStore, type ViewKey } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/ui/password-input";
 import { Label } from "@/components/ui/label";
 import {
   Dialog,
@@ -324,9 +324,8 @@ export function AppSidebar() {
             <form onSubmit={submitPassword} className="space-y-4">
               <div className="space-y-2">
                 <Label htmlFor="setpw-new">New password</Label>
-                <Input
+                <PasswordInput
                   id="setpw-new"
-                  type="password"
                   autoComplete="new-password"
                   value={pw}
                   onChange={(e) => setPw(e.target.value)}
@@ -336,9 +335,8 @@ export function AppSidebar() {
               </div>
               <div className="space-y-2">
                 <Label htmlFor="setpw-confirm">Confirm password</Label>
-                <Input
+                <PasswordInput
                   id="setpw-confirm"
-                  type="password"
                   autoComplete="new-password"
                   value={pw2}
                   onChange={(e) => setPw2(e.target.value)}

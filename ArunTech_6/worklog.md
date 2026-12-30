@@ -699,3 +699,401 @@ module touched (the shared date helper change is strictly defensive; see 3).
    Browser walkthrough: dynamic banner updates immediately on provider
    selection and the selection persists to the database; the Certificates
    step renders both Tank-RLA-style cards with the click-to-open zones.
+
+## Stage — RLA Piping: Tank-RLA report structure (API 570) — first page to
+conclusion, final certificate pages, closing sections (2026-12-29)
+
+Rebuilt and corrected the EXISTING RLA Piping module (rla-report-form-view /
+api/rla / RlaAssessment) to follow the RLA Tank report's structure and
+formatting exactly, per the client's "RLA Piping – Correct the Report
+Structure Using RLA Tank as the Exact Reference" request. No other report
+module touched (the one shared export added from pipeline-report.ts,
+wrapPdfCellLines, is purely additive).
+
+1. FIRST PAGE TO CONCLUSION (RLA Tank format): every portrait page now
+   carries the Tank page header band (provider logo LEFT, client logo
+   RIGHT, company name, "Remaining Life Assessment" equipment heading and
+   the report title). The cover is the Tank layout: the same header band,
+   two bordered rich-text title boxes (Box 1 Equipment Name / Box 2
+   Equipment Description, centred, height-adaptive), the primary photo
+   aspect-fit inside a FIXED standard container (LANDSCAPE/PORTRAIT toggle
+   in the editor — A4 proportions), and the common three-box sign-off
+   band (Inspected/Reviewed/Approved). The report title is "Piping
+   Remaining Life Assessment Report" (Tank pattern with the piping
+   equipment). Section order matches the Tank exactly: 1 API 570
+   Suitability for Continued Service Certification (replacing API 653 —
+   same layout: "To whom so ever it may concern", Date of Certification,
+   the nine locked information fields with Piping Client Number /
+   Piping Drawing Number, user-added fields, the rich certification body)
+   → 1.1 Inspection Status and Inspector Signature (statement, the
+   Particulars/Details table with "Remaining Life of Piping (Minimum)",
+   and the 132 pt signature area with the uploaded signature + stamp and
+   proportional scale sliders) → 2 Result and Conclusion → 3 Observation
+   and Summary. Heading scale, numbering shapes ("N." mains with the dot,
+   "N.x" subs without), table borders and the 13.5 pt Tank table font all
+   reproduce the Tank renderers exactly.
+2. INTERIOR PIPING CONTENT: unchanged in content and calculations —
+   Equipment Drawing pages, Equipment Technical Data (+ Reference
+   Standard, + Scope of Inspection), Site Observation (API Visual / UT /
+   Weld Scan / MPT / DPT / Hardness), the four client-specified piping
+   sections (Pipe Sizes and Thicknesses · Remaining Life Calculation ·
+   Potential Damage Mechanism · Pipeline Corroded Portion), Remnant Life
+   Summary, the Remanent Life Calculation chapter (landscape transposed
+   tables) and Inspection Photographs — now numbered 4+ in the Tank
+   section order with the Tank heading typography.
+3. FINAL PAGES (RLA Tank certificate format): the five Tank closing
+   sections print after Inspection Photographs — Reference Documents
+   (Sl.No. table; defaults API 570 / ASME V Art.4 / ANSI B36.10M /
+   ANSI B36.19M, editable, soft-delete + restore), Scope of Work,
+   Equipment Used, Calibration Standards (rich text each, inline "no
+   content" notes) and Personnel Qualification and Certification
+   (Sl.No./Name/Position/Qualification table). The certificates print as
+   the Tank's THREE numbered main sections — API 570 Inspector Certificate
+   · ASNT NDT UT Level 2 Certificates · Inspection UT Instrument
+   Calibration Certificate — one continuous greedy two-per-page flow with
+   fixed half-page slots, category sub-headings kept with their first
+   certificate, empty categories printing heading + note inline, and
+   multi-page PDF certificates rasterized page-by-page. The editor's
+   Certificates page gained the "API 570 Inspector Certificate" personnel
+   upload slot (Tank slot order) alongside the existing Instrument
+   Calibration, NDT Level 3 and NDT Level 2 groups.
+4. CONSISTENCY (fill · review · PDF): all new sections are additive
+   normalizers in rla-form.ts (legacy reports open with the locked
+   template fields, empty values — nothing lost, nothing invented). The
+   fill-form wizard follows the Tank main-step order (Cover → ToC → API
+   570 Certification → Result & Summary → Drawings → Technical Data →
+   Site Observation → the four piping pages → Remanent Life Calculation
+   → Inspection Photographs → Closing Sections → Certificates); the
+   section plan (buildRlaSectionPlan) drives the editor's numbering, the
+   ToC, the PDF and the Word export from ONE source, so all three stages
+   always agree. New upload kinds cert-sig/cert-stamp write into the
+   certification's inspector signature block (paste-ready, replace/remove
+   and 30–160 % scale sliders). The Word export mirrors everything
+   (Tank cover boxes + on-cover sign-off, the API 570 front sections, the
+   closing sections and the three certificate sections).
+5. The selector's reserved Piping card (RLA_PIPING, previously "coming
+   soon") now opens THIS module — the comment promised it would open once
+   the Piping RLA implementation was available; it is, so the card's
+   subtitle was updated and it calls openRlaForm() (no duplicate workflow).
+- Verified: tsc clean on every touched file; 39/39 automated E2E checks
+  (login → create with provider → fill apiCert/status/closing formState →
+  field-by-field round-trip → PDF 14 pages → structure grep for every
+  Tank section + heading + piping labels → no API 653/650 anywhere →
+  header band on all 14 pages → Word export); certificate flow E2E with
+  real uploads (three ToC sections 13–15, empty-category inline note,
+  two-per-page packing); legacy report ATL/RLA/2026/LIVE-01 regression
+  (opens, PDF generates with the new front/closing structure, saved data
+  intact); browser walkthrough (login → New Inspection Report → RLA →
+  Piping card opens the editor, the wizard step list, the API 570
+  certification cards, the cover layout toggle and the closing-sections
+  page). All E2E test reports + uploaded files deleted afterwards; the
+  database is back to its pre-test state (only ATL/RLA/2026/LIVE-01).
+
+## Stage — Piping UT: Component Type + Number of Rows generation (2026-12-30)
+
+User request: the Piping UT report was missing the Component Type selection
+and Number of Rows controls — add them directly above the existing UT
+Thickness Measurement table (5.1). Selecting a component type and a count
+must generate exactly that many rows with sequential component IDs (Shell →
+S1, S2…; Roof Plate → RP1, RP2…; Nozzle → N1, N2…; Pipe → P1, P2…), clear
+the count input afterwards (so another type can be generated), KEEP the
+previously generated rows (5 Shell + 5 Roof Plate = both groups retained),
+renumber the remaining rows of a type when a row is deleted, and change
+nothing else (no UT-GOV Vessel changes, no table alignment changes, no
+other report modules touched).
+
+Implementation:
+- src/lib/ut-gov-form.ts (additive model changes):
+  * UtGovObservedRow gains `componentType: string` (empty for manual rows —
+    blank Observed Rows from Add Row / legacy saved reports never get
+    renumbered or rewritten).
+  * UT_GOV_COMPONENT_TYPES: Pipe→P, Shell→S, Roof Plate→RP, Nozzle→N,
+    Bottom Plate→BP, Elbow→E (the component types the app's reports use).
+  * nextUtGovComponentIndex(): the next index for a type is one above the
+    highest existing generated ID of that type, so a second Generate click
+    (even after deletes) can never collide with existing IDs.
+  * blankObservedRowForComponent(): a blank row seeded with spotNo =
+    prefix+index and its componentType stamped.
+  * renumberUtGovObservedRows(): per-type sequential renumber by position
+    after a delete — rows whose spotNo no longer matches the type's
+    prefix+digits pattern (the user typed over it) and rows without a
+    componentType are left exactly as-is.
+  * The observedRows normalizer passes componentType through (with
+    utGovComponentDef() validation), so generation data round-trips
+    through save/load and lands in the PDF/Word exports unchanged
+    (both already print r.spotNo).
+- src/components/views/ut-gov-report-form-view.tsx (Piping variant only —
+  every change is gated behind `variant === UT_GOV_PIPING`, the view is
+  shared with Vessel UT which renders completely unchanged):
+  * A controls panel directly between the "5.1 Observed Thickness
+    Measurement Data" heading and the table: Component Type select (each
+    option shows its numbering, e.g. "Shell (S1, S2…)"), a Number of Rows
+    input beside it, a Generate Rows button (Enter in the input also
+    triggers), and a short hint line. The table itself (columns, widths,
+    inputs, calculations, MOC/size/schedule lookups) is untouched.
+  * generateComponentRows(): appends count rows of the selected type via
+    nextUtGovComponentIndex + blankObservedRowForComponent + renumber,
+    then clears the count input.
+  * removeObservedRow(): renumbers after the delete.
+  * Add Row (+) unchanged — still appends a blank manual row.
+- Verified: tsc clean on touched files; automated E2E 22/22 checks
+  (scripts/verify-ut-piping-components.sh — login → create PIPING_UT →
+  PUT 5 Shell + 5 Roof Plate rows → round-trip of IDs/componentType/all
+  existing UT fields → append N/P rows (group preservation across saves)
+  → PDF contains S1/S5/RP1/RP5/N1/N2/P1/P2 → Word export → Vessel UT
+  regression → cleanup); browser walkthrough on the built stage (new
+  Piping UT report → Shell ×5 generates S1–S5 + count clears → Roof
+  Plate ×5 appends RP1–RP5 with S1–S5 retained (11 rows) → delete S2
+  renumbers S3/S4/S5 → S2/S3/S4 → generate 2 more Shell rows continues
+  at S5/S6 → autosave round-trips all 12 rows → reopened report shows
+  all rows + controls; new Vessel UT report shows NO controls and its
+  5.1 table renders unchanged). All browser/E2E test reports deleted
+  afterwards; database back to its pre-test state (GHG VESSEL_UT
+  included).
+
+## Stage — Standard equipment & probe options across all applicable reports (2026-12-30)
+
+User request: add the standard equipment / probe lists everywhere equipment
+make / model / serial or probe-angle / probe-number fields already exist —
+Cygnus as an Equipment Make option; 45MG and 4+ as Equipment Model options;
+the four standard Weld Scan instrument→serial pairs (Epoch 600 → 130491862,
+Epoch 650 → 160233008, Arjun-30 → AJ30229-0118, Einstein II → E3012-0611)
+and the four standard probe angle→serial pairs (45° → 2401246, 0° →
+726482018, 60° → 69837201, 70° → 01806828) auto-populated on selection but
+fully editable, with custom values always allowed and never overwritten.
+
+Implementation (options live in ONE place — the shared lists every module
+already imports):
+- pipeline-report-form-view.tsx (the single source for WS_MACHINE_MAKES /
+  WS_MACHINE_MODELS / wsSerialForInstrument / wsProbeNoForAngle):
+  * WS_MACHINE_MAKES += Cygnus; WS_MACHINE_MODELS += 45MG, 4+ (existing
+    options untouched — appended; Other / Custom free text still covers
+    everything else).
+  * Serial maps corrected to the client's clean list: ARJUN30 →
+    AJ30229-0118 (was AJ0229-0118) and 70° probe → 01806828 (was the
+    "01806828?R" handwritten-read placeholder).
+  * Model → serial auto-fill added to the three single-equipment sections
+    that lacked it (Piping UT ptmEquipment*, Vessel UT vutmEquipment*,
+    Tank UT tutmEquipment* — the Vessel Weld Scan vws section, the
+    Piping/Tank Instrument Details table and the VWS/TWS/Piping probe
+    grids already had it from 2026-12-29 and now emit the corrected
+    values).
+  * updatePtmProbe: probe-angle change (picked directly or reset by the
+    type switch) now populates the mapped probe serial number.
+- metro-report-form-view.tsx (METRO_UT): UFD Details model selection now
+  auto-fills M/c Sr. No.; Test Probe Details angle selection now
+  auto-fills the Probe Number (Add Probe Row / per-row delete already
+  existed).
+- ut-gov-report-form-view.tsx (Vessel UT + Piping UT): the Equip. Make /
+  Model fields in the UT parameters row were free text — they are now the
+  standard dropdowns (same shared lists, with a Custom free-text entry;
+  UtGovChoiceInput gained an optional triggerClassName so the compact row
+  layout is unchanged). Selecting a mapped model auto-fills Equipment
+  Serial No.; custom models never touch it. UtGovChoiceInput also gained
+  the external-value sync (a saved custom value now opens in Custom mode
+  showing its text instead of the placeholder) — a saved value is never
+  rewritten and empty values never flip the mode.
+- NOT touched (no UT equipment / probe fields, per "do not modify
+  unrelated sections"): Hardness (hardness testers), PMI (XRF analyzers),
+  ECT / RFET (eddy-current instruments), VBT (vacuum-box serials only),
+  Borescope (videoscope), RLA / Tank RLA (generic parameter rows) and the
+  Metro MPT consumable makes (chemicals).
+- Verified: tsc clean on the touched files (two pre-existing errors in an
+  unrelated Vessel DPT section remain); automated API E2E 24/24
+  (scripts/verify-standard-equipment.sh — VESSEL_UTM / TANK_UTM /
+  PIPELINE_THICKNESS / METRO_UT / UT-GOV create → save make / model /
+  serial / probe rows incl. custom values → round-trip → PDF greps); full
+  browser walkthroughs (Vessel Weld Scan: Cygnus option, EPOCH 650 →
+  serial, manual serial edit kept, model change re-fills, Arjun 30 →
+  AJ30229-0118, all four probe serials, added probe row 70° → 01806828,
+  custom serial kept, save/reload/PDF; UT-GOV: Cygnus + 4+ / 45MG options,
+  EPOCH 600 → serial, Custom free text → save → reopen shows the custom
+  value → PDF; Metro UT: UFD Cygnus + EPOCH 650 → M/c Sr. No., probe 45°
+  → 2401246, PDF; Piping UT: EPOCH 600 → serial, probe 45° → 2401246,
+  PDF). All browser/API test reports and their audit entries deleted;
+  GHG and the packaged database untouched.
+
+## Stage — Admin login 401: root cause + fix (2026-12-30)
+
+User report: admin login fails with 401 "Incorrect password. Please try
+again or reset your password" on the live site.
+
+Investigation (no code bug — a data bug):
+- The auth code is sound end to end: POST /api/auth cleans invisible
+  characters, lowercases the email (uppercase + surrounding whitespace
+  still find the account), rate-limits (5/5 min), looks the user up,
+  verifies with verifyPassword() which accepts both legacy SHA-256 and
+  bcrypt ($2b$/cost 12), sets a DB-backed session cookie with a Bearer
+  fallback, and distinguishes unknown_email / incorrect_password /
+  disabled / pending / db_unavailable responses.
+- The admin account exists and is healthy (role ADMIN, active, ACTIVE,
+  passwordSet). The 401 was genuine: the stored hash did not match the
+  documented credentials.
+- ROOT CAUSE: the repo README documents that the export scrub
+  (scripts/scrub-db-for-export.ts) reset every User.passwordHash to the
+  export password ArunTech@123 — but the shipped db/custom.db never
+  received that scrub. All 34 users instead carry 34 DIFFERENT bcrypt
+  hashes stamped in one ~10-second sequential loop on 2026-12-29 08:32
+  (the cost-12 bcrypt timing signature of a per-user bulk re-hash) —
+  none of them matches ArunTech@123 (or any common candidate). So the
+  documented admin credentials could never authenticate.
+- Fix: scripts/reset-admin-password.mjs — a secure, admin-only password
+  reset (the mechanism the user asked for): resets ONLY the ADMIN
+  account's hash using the app's exact parameters (bcryptjs, cost 12,
+  identical to src/lib/password.ts hashPassword), takes the new password
+  from a CLI arg or a hidden prompt, refuses empty/short values,
+  verifies the hash round-trips BEFORE saving, and verifies afterwards
+  (old hash no longer matches; every other account untouched). Ran it
+  against db/custom.db with the README-documented password
+  ArunTech@123. Result: 33/34 accounts byte-identical, only the admin
+  hash changed, login now returns 200.
+- Deployment plumbing fix: the stage was seeding its database from
+  .next/standalone/db/custom.db — a TRACED snapshot frozen at build
+  time, which would resurrect the old credentials whenever db/custom.db
+  changes without a rebuild (exactly what happened on the first test
+  boot). .zcode-site/rebuild-stage.sh now copies db/custom.db from the
+  project root (standalone copy only as fallback).
+- Verified locally and on the live site: login with
+  admin@inspections.demo / ArunTech@123 → 200 (ADMIN, Admin Dashboard
+  renders); session survives page refresh and page navigation; protected
+  admin APIs authorize; logout revokes server-side (old cookie rejected);
+  re-login after logout works; wrong password → accurate 401
+  incorrect_password only; employee login path proven with a temporary
+  account (created, logged in as EMPLOYEE, deleted — 34 accounts before
+  and after). No accounts deleted, no other password touched, no auth
+  bypass, no credentials in code.
+- Note for the user: live password changes made in the app do NOT
+  survive instance restarts (platform storage is per-restart; start.sh
+  reseeds the packaged db on boot). The durable credentials are the
+  ones in the packaged database — now ArunTech@123, per the README.
+
+## Stage — PMI Step 2: one default table, dynamic Add/Remove tables (2026-12-30)
+
+User request: Step 2 (PMI Inspection Tables) previously auto-displayed
+THREE tables (Work Shop / Bearing White Metal / Stores). It must open with
+exactly ONE table, additional tables only via a visible "+ Add Table"
+button, and a Remove Table option for tables no longer needed (the first
+table always remains). Table structure, columns, alloy fields, Excel
+import, column removal, Add/Delete Row and serial numbering all unchanged;
+every table keeps its own independent data.
+
+Implementation (rebuild #5):
+- src/lib/pmi-form.ts:
+  * defaultPmiGroups() now returns exactly ONE location-based table (the
+    legacy "workshop" key, so the Excel-import default target stays
+    valid). No Bearing / Stores tables are created automatically.
+  * legacyFixedGroups() (new) keeps the historical trio ONLY as the
+    migration base for blobs saved by older builds.
+  * normalizePmiFormState() now drops FIXED-key groups that carry no
+    content (no rows with data, no typed location, no hidden columns,
+    no removed element columns) when loading — reports saved by the old
+    build no longer reopen with empty leftover default tables. Dynamic
+    "Add Table" tables (even still-empty ones) are ALWAYS kept — they
+    are deliberate. At least one table always remains. Verified data
+    paths: old empty trio → 1 table; old trio with data only in Bearing →
+    just the Bearing table; single-table rebuild-#2 blobs → one table
+    with its data; dynamic tables round-trip 1:1.
+- src/components/views/pmi-report-form-view.tsx:
+  * removeTable() — removes one additional table (index > 0); the first
+    table is never removable. A useEffect keeps the Excel-import target
+    pointing at a table that exists (removed table / legacy reports
+    without the default key).
+  * Every table after the first renders a "Remove Table" button on its
+    Location line (right side; same for the static Bearing heading when
+    a legacy report keeps one). Table structure/columns untouched.
+  * groupDisplayLabel: dropped the stale "(Work Shop)" suffix from the
+    import-picker label.
+- NOT changed: Step 1, the table columns/alloy fields, Excel import
+  (upload + target picker + Location routing), column × removal/restore,
+  Add Row / Delete Row, serial derivation, review preview and PDF/Word
+  (they iterate form.groups dynamically and print whatever tables exist).
+- Verified: tsc clean; normalizer unit scenarios (8 cases); automated API
+  E2E 10/10 + inline checks (scripts/verify-pmi-one-table.sh — one
+  default table, empty-trio collapse, bearing-only kept, three-table
+  round-trip with independent locations/data, empty added table kept,
+  PDF shows every location + job + alloy); browser walkthrough (Step 2
+  opens with exactly 1 table and no remove button, Location + data entry,
+  Add Table → second table with its own Location box and a Remove
+  button, per-table data independent, Remove → first table intact,
+  two more tables + Save → reopen shows all 3 with their locations and
+  data, Excel import picker lists every table, Preview renders the PDF).
+  Test report + audit entries deleted afterwards.
+
+## Stage — Show/hide password eye icon on admin password fields (2026-12-30)
+
+User request: add an in-field eye toggle to every place an administrator
+enters or resets a password — masked by default, click to reveal the typed
+characters, click again to re-mask, Eye icon while hidden / EyeOff while
+visible — without touching validation, hashing, authentication or the
+reset flow.
+
+Implementation:
+- New src/components/ui/password-input.tsx — a drop-in PasswordInput that
+  wraps the standard Input: renders type="password" (masked) by default,
+  a type="button" + tabIndex={-1} toggle on the right inside the field
+  flips it to "text" and back. Being type="button" and tab-excluded it can
+  never submit the dialog or interrupt typing / editing / pasting /
+  keyboard tab flow; every other prop (value, onChange, autoComplete,
+  placeholder, id, minLength, required …) passes straight through, so all
+  validation and submit behaviour is unchanged.
+- Applied to the six admin password fields:
+  · Employees → Create User (Password + Confirm Password)
+  · Employees → Reset Password (New Password + Confirm New Password)
+  · Sidebar → Set a password for the signed-in account (New + Confirm)
+- The login screen is intentionally untouched (the request scoped the
+  feature to admin password-entry/reset fields and said not to change the
+  login system).
+- Verified in the browser on the built stage: eye buttons render in all
+  three dialogs; masked by default; click → input type flips to text with
+  the EyeOff icon and title "Hide password"; click again → back to
+  password masking with the value preserved; typing while revealed works;
+  a user created through the eye-icon fields logs in (hashing intact) and
+  a password reset performed with the fields VISIBLE also logs in (reset
+  flow intact). Test employee + audit entries deleted afterwards; the
+  packaged database untouched (34 users before and after).
+
+## Stage — Employee credentials persistence: deployment database fix (2026-12-30)
+
+User report: employee email/password created from the Admin side had to be
+saved again every time the site preview was opened — credentials did not
+survive restarts / revisits.
+
+Investigation (the application code was already correct):
+- POST /api/users hashes with bcrypt cost 12 and stores in the database;
+  PUT /api/users/[id] keeps the existing hash unless an explicit new
+  password is provided (no null/empty overwrite); login verifies against
+  the stored hash; nothing resets users at startup.
+- ROOT CAUSE: the DEPLOYMENT start script force-copied the packaged
+  database over the runtime database on EVERY boot (cp -f db/custom.db →
+  $DATA_DIR/db/custom.db). Whenever the hosting platform restarted the
+  instance, that boot destroyed every account / password reset / record
+  created through the application since the last start — exactly the
+  "re-save the password every preview" symptom.
+
+Fix (.zcode-site/stage-start.sh — seed-once with a package stamp):
+- The packaged database is now copied to $DATA_DIR ONLY on the first boot
+  (no runtime database yet) or when the package deliberately ships a NEW
+  database (detected via the packaged db's sha256, recorded in
+  $DATA_DIR/db/.packaged-db-sha). In the deliberate-ship case the
+  previous runtime database is first backed up to $DATA_DIR/db/backups/ —
+  nothing is ever silently destroyed.
+- Normal restarts, redeploys and preview sessions with an unchanged
+  packaged database keep the runtime database exactly as the application
+  left it. storage/ and assets/ were already seed-if-missing; unchanged.
+- Verified locally over three boots: fresh boot seeds; a RESTART keeps
+  the runtime database (an employee created on boot 1 still logs in on
+  boot 2 — the exact case that failed before the fix); a forced stamp
+  mismatch backs up the runtime database and reseeds, with the backup
+  confirmed to still contain the runtime-created employee. The packaged
+  project db/custom.db is never written by the running app (md5 unchanged).
+- Verified LIVE: an employee created through the site's own API still
+  logs in after an offline → online restart cycle (data persists across
+  restarts — with the old cp -f that same cycle wiped it). A FULL
+  REDEPLOY, however, starts a brand-new instance with an empty $DATA_DIR
+  — a platform behaviour no in-app code can change; the new instance
+  seeds from the packaged database. So: credentials persist across
+  refreshes, logins, restarts and offline/online cycles; each NEW
+  DEPLOYMENT resets the live preview to the packaged database (the
+  durable store across deployments is db/custom.db in the project /
+  the ZIP backup). On any deployment with persistent storage (local
+  runs, GitHub checkout, a real server) the fix gives full persistence.

@@ -10456,7 +10456,7 @@ const DPT_LINE_H = 15;
 
 // Word-wrap a cell value into lines that fit maxW at the given font/size.
 // Words longer than the column are hard-broken so nothing overflows.
-function wrapPdfCellLines(doc: Doc, text: string, maxW: number, font: string, size: number): string[] {
+export function wrapPdfCellLines(doc: Doc, text: string, maxW: number, font: string, size: number): string[] {
   doc.font(font).fontSize(size);
   const src = (text ?? "").toString();
   if (!src.trim()) return [""];

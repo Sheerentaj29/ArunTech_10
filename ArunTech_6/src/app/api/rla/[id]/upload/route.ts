@@ -90,6 +90,16 @@ async function applyImagePath(
     normalizeRlaFormState(reportType as never, {})!;
   if (kind === "main") {
     parsed.mainImagePath = path;
+  } else if (kind === "cert-sig" || kind === "cert-stamp") {
+    // API 570 certification inspector signature / stamp — written into the
+    // inspectionStatus.signature block (RLA Tank-style 1.1 area).
+    parsed.inspectionStatus = {
+      ...parsed.inspectionStatus,
+      signature: {
+        ...parsed.inspectionStatus.signature,
+        [kind === "cert-sig" ? "signaturePath" : "stampPath"]: path,
+      },
+    };
   } else {
     const key = signatoryKeyForKind(kind)! as "inspectedBy" | "reviewedBy" | "approvedBy";
     parsed[key] = { ...parsed[key], signaturePath: path };
@@ -116,6 +126,8 @@ function safeParse(json: string | null | undefined): unknown {
 function currentPathFor(state: ReturnType<typeof normalizeRlaFormState>, kind: RlaUploadKind): string | null {
   if (!state) return null;
   if (kind === "main") return state.mainImagePath;
+  if (kind === "cert-sig") return state.inspectionStatus.signature.signaturePath;
+  if (kind === "cert-stamp") return state.inspectionStatus.signature.stampPath;
   const key = signatoryKeyForKind(kind)! as "inspectedBy" | "reviewedBy" | "approvedBy";
   return state[key].signaturePath;
 }

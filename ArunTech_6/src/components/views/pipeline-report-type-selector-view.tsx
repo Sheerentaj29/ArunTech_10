@@ -267,9 +267,9 @@ const UT_GOV_OPTIONS: Array<Omit<TypeOption, "type"> & { type: UtGovReportType; 
 
 // RLA – Remaining Life Assessment — ONE main category with three inner
 // report-type cards. Vessel reuses the existing RLE (Vessel RLA) flow; Tank
-// reuses the existing Tank RLA (TANKRLA) flow unchanged; Piping is RESERVED
-// (no Piping RLA implementation exists yet — shown as "Coming soon" so it is
-// never mistaken for, or linked to, the Vessel or Tank RLA workflow). The
+// reuses the existing Tank RLA (TANKRLA) flow unchanged; Piping opens the
+// existing independent RLA Piping module (RLA_PIPING → the RLA editor whose
+// step 1 creates the report — client / report number / location). The
 // Vessel/Tank cards open the EXISTING implementations and their saved reports
 // keep their report type and open in the correct subcategory.
 const RLE_OPTIONS: Array<
@@ -293,9 +293,8 @@ const RLE_OPTIONS: Array<
     type: "RLA_PIPING",
     title: "Piping",
     subtitle:
-      "Piping Remaining Life Assessment — not yet implemented (reserved). Opens once the Piping RLA reference is available.",
+      "Piping Remaining Life Assessment — API 570 certification, piping technical data, remaining life calculation and findings",
     icon: Workflow,
-    comingSoon: true,
   },
 ];
 
@@ -505,8 +504,11 @@ export function PipelineReportTypeSelectorView() {
       return;
     }
     // RLA opens its own independent editor (the editor's step 1 creates
-    // the report — client / report number / location).
-    if (opt.type === "RLA") {
+    // the report — client / report number / location). The Piping card
+    // opens the SAME independent RLA Piping module (API 570 certification,
+    // piping technical data, remaining life calculation and findings) —
+    // never a duplicate workflow.
+    if (opt.type === "RLA" || opt.type === "RLA_PIPING") {
       openRlaForm();
       return;
     }

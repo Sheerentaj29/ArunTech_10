@@ -235,6 +235,22 @@ export const RLA_BODY_TITLES = {
   remanentLifeCalculation: RLA_SECTION_TITLES.remanentLifeCalculation,
   photos: "Inspection Photographs",
   certificates: "Certificates",
+  // ── API 570 Suitability for Continued Service Certification — the
+  //    RLA Tank front section with the piping standard replacing API 653.
+  apiCert: "API 570 Suitability for Continued Service Certification",
+  inspectionStatus: "Inspection Status and Inspector Signature",
+  // ── Closing sections (RLA Tank final pages, printed after the
+  //    Inspection Photographs) ──
+  referenceDocs: "Reference Documents",
+  scopeOfWork: "Scope of Work",
+  equipmentUsed: "Equipment Used",
+  calibrationStandards: "Calibration Standards",
+  personnel: "Personnel Qualification and Certification",
+  // ── Certificate print sections (RLA Tank presentation: three numbered
+  //    main sections, API 570 replacing API 653) ──
+  certApi570: "API 570 Inspector Certificate",
+  certNdt: "ASNT NDT UT Level 2 Certificates",
+  certInstrument: "Inspection UT Instrument Calibration Certificate",
 } as const;
 
 // ─── Equipment Technical Data — banded parameter table ───
@@ -539,26 +555,34 @@ export interface RlaEquipmentTechData {
     Calculation · Potential Damage Mechanism · Pipeline Corroded Portion),
     Remanent Life Calculation and Inspection Photographs. */
 export function rlaWizardPages(enabledDrawingCount: number): Array<{ num: number; label: string }> {
+  // RLA Piping — the RLA Tank main-step order: cover, ToC, the API 570
+  // certification (front section + 1.1 Inspection Status and Inspector
+  // Signature), the findings, then the piping interior and the Tank-style
+  // closing/certificate pages.
   const pages: Array<{ num: number; label: string }> = [
     { num: 1, label: "Cover Page" },
     { num: 2, label: "Table of Contents" },
+    { num: 3, label: "API 570 Certification" },
+    { num: 4, label: "Result & Summary" },
   ];
   for (let i = 0; i < enabledDrawingCount; i += 1) {
-    pages.push({ num: 3 + i, label: `Drawing ${i + 1}` });
+    pages.push({ num: 5 + i, label: `Drawing ${i + 1}` });
   }
-  const next = 3 + enabledDrawingCount;
+  const next = 5 + enabledDrawingCount;
   pages.push(
     { num: next, label: "Equipment Technical Data" },
     { num: next + 1, label: "Site Observation" },
-    { num: next + 2, label: "Result & Summary" },
-    { num: next + 3, label: "Pipe Sizes & Thicknesses" },
-    { num: next + 4, label: "Remaining Life Calculation" },
-    { num: next + 5, label: "Potential Damage Mechanism" },
-    { num: next + 6, label: "Pipeline Corroded Portion" },
-    { num: next + 7, label: "Remanent Life Calculation" },
-    { num: next + 8, label: "Inspection Photographs" },
-    // Certificates — the RLA Tank-style section (Instrument Calibration +
-    // Inspector Certificates), final wizard page before the preview.
+    { num: next + 2, label: "Pipe Sizes & Thicknesses" },
+    { num: next + 3, label: "Remaining Life Calculation" },
+    { num: next + 4, label: "Potential Damage Mechanism" },
+    { num: next + 5, label: "Pipeline Corroded Portion" },
+    { num: next + 6, label: "Remanent Life Calculation" },
+    { num: next + 7, label: "Inspection Photographs" },
+    // Closing sections — the RLA Tank final pages (Reference Documents ·
+    // Scope of Work · Equipment Used · Calibration Standards · Personnel
+    // Qualification and Certification).
+    { num: next + 8, label: "Closing Sections" },
+    // Certificates — the RLA Tank-style three-section certificate flow.
     { num: next + 9, label: "Certificates" },
   );
   return pages;
@@ -1107,14 +1131,230 @@ function normalizeCertificates(raw: unknown): RlaCertificate[] {
   return rows;
 }
 
+// ─── API 570 Suitability for Continued Service Certification ───
+// The RLA Tank report's front certification section with the piping
+// standard replacing API 653: the formal "To whom so ever it may concern"
+// letter with the Date of Certification, the locked information fields
+// plus user-added fields, the free rich-text certification body, and —
+// as subsection 1.1 — the Inspection Status and Inspector Signature with
+// the Particulars/Details table and the signature/stamp area.
+export interface RlaCertInfoField {
+  id: string;
+  label: string;
+  value: string;
+  /** Locked template fields always print (label even when the value is empty). */
+  locked?: boolean;
+}
+
+/** The nine locked certification information lines — the RLA Tank field
+ *  set with the two tank-specific labels replaced by their piping
+ *  equivalents (Piping Client Number / Piping Drawing Number). */
+export const RLA_API_CERT_DEFAULT_FIELDS: Array<{ label: string; value: string }> = [
+  { label: "Asset Number", value: "" },
+  { label: "Asset Division", value: "" },
+  { label: "Asset Description", value: "" },
+  { label: "Asset Serial Number", value: "" },
+  { label: "Piping Client Number", value: "" },
+  { label: "Piping Drawing Number", value: "" },
+  { label: "Service", value: "" },
+  { label: "Location", value: "" },
+  { label: "Owner", value: "" },
+];
+
+export interface RlaApiCertSection {
+  /** Prints with the report (the formal template always carries the
+      section) — the flag exists so the editor's remove/restore tray can
+      hide it; entered data is always preserved. */
+  enabled: boolean;
+  /** ISO date (yyyy-mm-dd) or free text. */
+  dateOfCertification: string;
+  /** Locked defaults + user-added information fields, printed in order. */
+  infoFields: RlaCertInfoField[];
+  /** Free rich-text certification body (RT1 runs preserved verbatim). */
+  body: RlaRichSection;
+}
+
+export interface RlaStatusRow {
+  id: string;
+  particulars: string;
+  details: string;
+  /** Locked template rows always print (bold label even when empty). */
+  locked?: boolean;
+}
+
+/** The four locked Particulars rows — the RLA Tank set with "Tank"
+ *  replaced by "Piping" in the remaining-life row. */
+export const RLA_STATUS_DEFAULT_ROWS: Array<{ particulars: string; details: string }> = [
+  { particulars: "Present Inspection Status", details: "" },
+  { particulars: "Next Inspection Interval", details: "" },
+  { particulars: "One Year Follow-up UT Inspection", details: "" },
+  { particulars: "Remaining Life of Piping (Minimum)", details: "" },
+];
+
+export interface RlaCertSignature {
+  inspectorName: string;
+  designation: string;
+  certificateNumber: string;
+  /** Absolute server path of the uploaded signature image, or null. */
+  signaturePath: string | null;
+  /** Absolute server path of the uploaded stamp image, or null. */
+  stampPath: string | null;
+  /** Proportional signature scale (clamped 0.3–1.6 by the renderers). */
+  sigScale: number;
+  /** Proportional stamp scale (clamped 0.3–1.6 by the renderers). */
+  stampScale: number;
+}
+
+export interface RlaInspectionStatusSection {
+  enabled: boolean;
+  /** Free rich-text status statement above the table. */
+  statement: RlaRichSection;
+  /** Locked defaults + user-added Particulars/Details rows. */
+  rows: RlaStatusRow[];
+  /** Inspector details + the uploaded signature/stamp images. */
+  signature: RlaCertSignature;
+}
+
+function ridPrefix(prefix: string): string {
+  return `${prefix}-${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`;
+}
+
+function normalizeCertInfoFields(raw: unknown): RlaCertInfoField[] {
+  const source = Array.isArray(raw) && raw.length ? raw : RLA_API_CERT_DEFAULT_FIELDS;
+  const rows = source.slice(0, 40).map((r, i) => {
+    const f = (r ?? {}) as Record<string, unknown>;
+    const s = (v: unknown, cap: number) => (typeof v === "string" ? v.slice(0, cap) : "");
+    return {
+      id: s(f.id, 64) || `info${i}`,
+      label: s(f.label, 200),
+      value: s(f.value, 500),
+      locked: f.locked === true || undefined,
+    };
+  });
+  return rows;
+}
+
+function normalizeStatusRows(raw: unknown): RlaStatusRow[] {
+  const source = Array.isArray(raw) && raw.length ? raw : RLA_STATUS_DEFAULT_ROWS;
+  const rows = source.slice(0, 40).map((r, i) => {
+    const f = (r ?? {}) as Record<string, unknown>;
+    const s = (v: unknown, cap: number) => (typeof v === "string" ? v.slice(0, cap) : "");
+    return {
+      id: s(f.id, 64) || `stat${i}`,
+      particulars: s(f.particulars, 300),
+      details: s(f.details, 500),
+      locked: f.locked === true || undefined,
+    };
+  });
+  return rows;
+}
+
+function normalizeCertSignature(raw: unknown): RlaCertSignature {
+  const f = (raw ?? {}) as Record<string, unknown>;
+  const s = (v: unknown, cap: number) => (typeof v === "string" ? v.slice(0, cap) : "");
+  const p = (v: unknown) => (typeof v === "string" && v.includes("/") ? v : null);
+  const num = (v: unknown): number => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.min(1.6, Math.max(0.3, n)) : 1;
+  };
+  return {
+    inspectorName: s(f.inspectorName, 200),
+    designation: s(f.designation, 200),
+    certificateNumber: s(f.certificateNumber, 200),
+    signaturePath: p(f.signaturePath),
+    stampPath: p(f.stampPath),
+    sigScale: num(f.sigScale),
+    stampScale: num(f.stampScale),
+  };
+}
+
+// ─── Closing sections (RLA Tank final pages) ───
+// The five Tank RLA closing sections, printed after Inspection Photographs
+// and before the certificates: Reference Documents (Sl.No. table), Scope of
+// Work, Equipment Used, Calibration Standards (rich text each) and the
+// Personnel Qualification and Certification table.
+
+export interface RlaRefDocRow {
+  id: string;
+  text: string;
+  /** Soft-deleted rows stay restorable through the editor's tray. */
+  deleted?: boolean;
+}
+
+/** The default reference document set — the Tank RLA list with the tank
+ *  inspection standard replaced by the piping standard API 570. */
+export const RLA_REF_DOC_DEFAULTS: string[] = [
+  "API 570 — Piping Inspection",
+  "ASME Section V, Article 4 — Ultrasonic Examination",
+  "ANSI B36.10M — Welded and Seamless Wrought Steel Pipe",
+  "ANSI B36.19M — Stainless Steel Pipe",
+];
+
+export interface RlaReferenceDocsSection {
+  enabled: boolean;
+  rows: RlaRefDocRow[];
+}
+
+export interface RlaPersonnelRow {
+  id: string;
+  name: string;
+  position: string;
+  qualification: string;
+}
+
+export interface RlaClosingSections {
+  referenceDocs: RlaReferenceDocsSection;
+  scopeOfWork: RlaRichSection;
+  equipmentUsed: RlaRichSection;
+  calibrationStandards: RlaRichSection;
+  personnel: RlaPersonnelRow[];
+}
+
+function normalizeRefDocRows(raw: unknown): RlaRefDocRow[] {
+  const source = Array.isArray(raw) && raw.length ? raw : RLA_REF_DOC_DEFAULTS.map((t) => ({ text: t }));
+  const rows = source.slice(0, 40).map((r, i) => {
+    const f = (r ?? {}) as Record<string, unknown>;
+    const s = (v: unknown, cap: number) => (typeof v === "string" ? v.slice(0, cap) : "");
+    return {
+      id: s(f.id, 64) || `ref${i}`,
+      text: s(f.text, 500),
+      deleted: f.deleted === true || undefined,
+    };
+  });
+  return rows;
+}
+
+function normalizePersonnelRows(raw: unknown): RlaPersonnelRow[] {
+  if (!Array.isArray(raw)) return [];
+  const rows = raw.slice(0, 40).map((r, i) => {
+    const f = (r ?? {}) as Record<string, unknown>;
+    const s = (v: unknown, cap: number) => (typeof v === "string" ? v.slice(0, cap) : "");
+    return {
+      id: s(f.id, 64) || `per${i}`,
+      name: s(f.name, 300),
+      position: s(f.position, 300),
+      qualification: s(f.qualification, 500),
+    };
+  });
+  return rows;
+}
+
 export interface RlaFormState {
   /** Equipment name printed on the cover (e.g. "CSA Horizontal Storage Tank"). */
   equipmentName: string;
   /** Absolute server path of the uploaded main first-page image, or null. */
   mainImagePath: string | null;
+  /** Cover reference-diagram container orientation (RLA Tank "Reference
+      diagram image layout" toggle). The image itself is always aspect-fit
+      — never stretched or cropped. */
+  mainImageLayout: "LANDSCAPE" | "PORTRAIT";
   inspectedBy: RlaSignatory;
   reviewedBy: RlaSignatory;
   approvedBy: RlaSignatory;
+  // ── API 570 Suitability for Continued Service Certification (front
+  //    section + 1.1 Inspection Status and Inspector Signature) ──
+  apiCert: RlaApiCertSection;
+  inspectionStatus: RlaInspectionStatusSection;
   // ── Page-3 sections ──
   result: RlaRichSection;
   observationSummary: RlaRichSection;
@@ -1145,6 +1385,8 @@ export interface RlaFormState {
   certificates: RlaCertificate[];
   // ── Pages 6+: one entry per drawing page ──
   drawings: RlaDrawing[];
+  // ── Closing sections (RLA Tank final pages) ──
+  closing: RlaClosingSections;
   // ── Corrected report body (sections 1–3) ──
   /** 1 Equipment Drawing is `drawings` (moved to the front of the report). */
   /** 2 Equipment Technical Data — banded parameter table. */
@@ -1183,9 +1425,41 @@ export function defaultRlaFormState(_type?: RlaReportType): RlaFormState {
   return {
     equipmentName: "",
     mainImagePath: null,
+    mainImageLayout: "PORTRAIT",
     inspectedBy: emptyRlaSignatory(),
     reviewedBy: { name: REVIEWED_BY_NAME, designation: REVIEWED_BY_DESIGNATION, date: "", signaturePath: null },
     approvedBy: emptyRlaSignatory(),
+    // ── API 570 Suitability for Continued Service Certification ──
+    apiCert: {
+      enabled: true,
+      dateOfCertification: "",
+      infoFields: RLA_API_CERT_DEFAULT_FIELDS.map((f, i) => ({
+        id: `info${i}`,
+        label: f.label,
+        value: "",
+        locked: true,
+      })),
+      body: { enabled: true, value: "" },
+    },
+    inspectionStatus: {
+      enabled: true,
+      statement: { enabled: true, value: "" },
+      rows: RLA_STATUS_DEFAULT_ROWS.map((f, i) => ({
+        id: `stat${i}`,
+        particulars: f.particulars,
+        details: "",
+        locked: true,
+      })),
+      signature: {
+        inspectorName: "",
+        designation: "",
+        certificateNumber: "",
+        signaturePath: null,
+        stampPath: null,
+        sigScale: 1,
+        stampScale: 1,
+      },
+    },
     result: { enabled: true, value: "" },
     observationSummary: { enabled: true, value: "" },
     remanentLifeSummary: { enabled: true },
@@ -1209,6 +1483,17 @@ export function defaultRlaFormState(_type?: RlaReportType): RlaFormState {
     // Page 6 always exists in the wizard: one empty Drawing page waiting
     // for its upload.
     drawings: [defaultDrawing("d1")],
+    // ── Closing sections (RLA Tank final pages) ──
+    closing: {
+      referenceDocs: {
+        enabled: true,
+        rows: RLA_REF_DOC_DEFAULTS.map((t, i) => ({ id: `ref${i}`, text: t })),
+      },
+      scopeOfWork: { enabled: true, value: "" },
+      equipmentUsed: { enabled: true, value: "" },
+      calibrationStandards: { enabled: true, value: "" },
+      personnel: [],
+    },
     equipmentTechData: { enabled: true, rows: defaultRlaTechRows() },
     referenceStandards: { enabled: true, rows: defaultRefStandards(), removed: [] },
     scopeOfInspection: { enabled: true, text: { enabled: true, value: "" }, rows: defaultScopeRows() },
@@ -1478,9 +1763,31 @@ export function normalizeRlaFormState(
       typeof r.mainImagePath === "string" && r.mainImagePath.trim() && r.mainImagePath.length < 512
         ? r.mainImagePath.trim()
         : null,
+    mainImageLayout: r.mainImageLayout === "LANDSCAPE" ? "LANDSCAPE" : "PORTRAIT",
     inspectedBy: normalizeSignatory(r.inspectedBy),
     reviewedBy: normalizeReviewedSignatory(r.reviewedBy),
     approvedBy: normalizeSignatory(r.approvedBy),
+    // ── API 570 certification (additive: reports saved before the section
+    //    existed default to the locked template fields, empty values) ──
+    apiCert: (() => {
+      const raw = (r.apiCert ?? {}) as Record<string, unknown>;
+      const body = normalizeRichSection(raw.body, { enabled: true, value: "" });
+      return {
+        enabled: raw.enabled !== false,
+        dateOfCertification: typeof raw.dateOfCertification === "string" ? raw.dateOfCertification.slice(0, 40) : "",
+        infoFields: normalizeCertInfoFields(raw.infoFields),
+        body,
+      };
+    })(),
+    inspectionStatus: (() => {
+      const raw = (r.inspectionStatus ?? {}) as Record<string, unknown>;
+      return {
+        enabled: raw.enabled !== false,
+        statement: normalizeRichSection(raw.statement, { enabled: true, value: "" }),
+        rows: normalizeStatusRows(raw.rows),
+        signature: normalizeCertSignature(raw.signature),
+      };
+    })(),
     result: normalizeRichSection(r.result, def.result),
     observationSummary: normalizeRichSection(r.observationSummary, def.observationSummary),
     remanentLifeSummary: normalizeHeadingSection(r.remanentLifeSummary, def.remanentLifeSummary),
@@ -1506,6 +1813,22 @@ export function normalizeRlaFormState(
     drawings: Array.isArray(r.drawings)
       ? renumberRlaDrawings((r.drawings as unknown[]).slice(0, MAX_DRAWINGS).map(normalizeDrawing))
       : [defaultDrawing("d1")],
+    // ── Closing sections (additive: reports saved before they existed
+    //    get the default reference documents and empty rich sections) ──
+    closing: (() => {
+      const raw = (r.closing ?? {}) as Record<string, unknown>;
+      const refRaw = (raw.referenceDocs ?? {}) as Record<string, unknown>;
+      return {
+        referenceDocs: {
+          enabled: refRaw.enabled !== false,
+          rows: normalizeRefDocRows(refRaw.rows),
+        },
+        scopeOfWork: normalizeRichSection(raw.scopeOfWork, { enabled: true, value: "" }),
+        equipmentUsed: normalizeRichSection(raw.equipmentUsed, { enabled: true, value: "" }),
+        calibrationStandards: normalizeRichSection(raw.calibrationStandards, { enabled: true, value: "" }),
+        personnel: normalizePersonnelRows(raw.personnel),
+      };
+    })(),
     equipmentTechData: normalizeEquipmentTechData(r.equipmentTechData),
     referenceStandards: normalizeRefStandards(r.referenceStandards),
     scopeOfInspection: normalizeScopeOfInspection(r.scopeOfInspection),
@@ -1517,12 +1840,15 @@ export function normalizeRlaFormState(
 
 /** Kind keys used by the upload endpoint ("drawing" pages and "photo"
     entries upload/replace image files; the entry metadata itself is
-    persisted through formState). */
+    persisted through formState). "cert-sig"/"cert-stamp" are the API 570
+    certification inspector signature and stamp (RLA Tank-style 1.1 area). */
 export const RLA_UPLOAD_KINDS = [
   "main",
   "sig-inspected",
   "sig-reviewed",
   "sig-approved",
+  "cert-sig",
+  "cert-stamp",
   "drawing",
   "photo",
   "certificate",
@@ -1530,10 +1856,10 @@ export const RLA_UPLOAD_KINDS = [
 export type RlaUploadKind = (typeof RLA_UPLOAD_KINDS)[number];
 
 /** Which signatory a signature upload kind belongs to (null for "main",
-    "drawing", "photo" and "certificate" — those are handled by their own
-    formState branches). */
+    "drawing", "photo", "certificate", "cert-sig" and "cert-stamp" — those
+    are handled by their own formState branches). */
 export function signatoryKeyForKind(kind: RlaUploadKind): keyof Omit<RlaFormState, "result" | "observationSummary" | "remanentLifeSummary" | "remanentLifeCalculation" | "drawings" | "calc" | "photos" | "certificates" | "equipmentName"> | null {
-  if (kind === "main" || kind === "drawing" || kind === "photo" || kind === "certificate") return null;
+  if (kind === "main" || kind === "drawing" || kind === "photo" || kind === "certificate" || kind === "cert-sig" || kind === "cert-stamp") return null;
   if (kind === "sig-inspected") return "inspectedBy";
   if (kind === "sig-reviewed") return "reviewedBy";
   return "approvedBy";
@@ -1616,7 +1942,26 @@ export function buildRlaSectionPlan(s: RlaFormState): RlaSectionPlanEntry[] {
   const s1 = () => { sub += 1; subsub = 0; return `${main}.${sub}`; };
   const s2 = () => `${main}.${sub}.${(subsub += 1)}`;
 
-  // 1 Equipment Drawing — prints when at least one drawing has a file.
+  // ── RLA Piping — the RLA Tank first-page-to-conclusion order:
+  //    1 API 570 Suitability for Continued Service Certification (with
+  //      1.1 Inspection Status and Inspector Signature)
+  //    2 Result and Conclusion
+  //    3 Observation and Summary
+  //    then the piping interior and the Tank-style closing sections. ──
+  if (s.apiCert.enabled) {
+    out.push({ key: "apiCert", num: m(), title: RLA_BODY_TITLES.apiCert, level: 0 });
+    if (s.inspectionStatus.enabled) {
+      out.push({ key: "inspectionStatus", num: s1(), title: RLA_BODY_TITLES.inspectionStatus, level: 1 });
+    }
+  }
+  if (s.result.enabled) {
+    out.push({ key: "result", num: m(), title: RLA_BODY_TITLES.result, level: 0 });
+  }
+  if (s.observationSummary.enabled) {
+    out.push({ key: "observationSummary", num: m(), title: RLA_BODY_TITLES.observationSummary, level: 0 });
+  }
+  // ── Piping interior — Equipment Drawing first (one numbered main
+  //    section; each drawing prints its own page). ──
   if (s.drawings.some((d) => d.enabled && d.imagePath)) {
     out.push({ key: "drawing", num: m(), title: RLA_BODY_TITLES.drawing, level: 0 });
   }
@@ -1685,20 +2030,6 @@ export function buildRlaSectionPlan(s: RlaFormState): RlaSectionPlanEntry[] {
     group("dpt", RLA_BODY_TITLES.dpt, so.dpt, "dpt.params", "dpt.details", RLA_BODY_TITLES.dptDetails, true);
     group("hardness", RLA_BODY_TITLES.hardness, so.hardness, "hardness.params", "hardness.details", RLA_BODY_TITLES.hardnessDetails, true);
   }
-  // 4 Result · 5 Observation and Summary · 6 Remnant Life Summary.
-  // 4 and 5 print when the section is enabled (the editor's Remove button
-  // sets enabled=false and the section then disappears from the plan, the
-  // ToC, the PDF and the Word export — a removed section stays removed
-  // instead of being restored). While enabled, the heading prints even when
-  // the content is empty (heading-only section, like the calculation
-  // chapter). 6 Remnant Life Summary is intentionally bare — the client
-  // provides its table content later.
-  if (s.result.enabled) {
-    out.push({ key: "result", num: m(), title: RLA_BODY_TITLES.result, level: 0 });
-  }
-  if (s.observationSummary.enabled) {
-    out.push({ key: "observationSummary", num: m(), title: RLA_BODY_TITLES.observationSummary, level: 0 });
-  }
   // ── Piping sections (client workbook "LNG Line_UT Reading.xlsx") —
   //    inserted directly after Observation and Summary, in the exact order
   //    the client specified. Each prints only when it carries content (the
@@ -1732,11 +2063,33 @@ export function buildRlaSectionPlan(s: RlaFormState): RlaSectionPlanEntry[] {
   if (s.photos.some((p) => p.enabled && p.path)) {
     out.push({ key: "photos", num: m(), title: RLA_BODY_TITLES.photos, level: 0 });
   }
-  // Certificates — the Tank-RLA-style section prints when at least one
-  // certificate file is stored (Instrument Calibration + Inspector
-  // Certificates as one continuous flow, exactly two per PDF page).
+  // ── Closing sections (RLA Tank final pages) — all five always print
+  //    while enabled (the rich-text ones carry an inline "no content" note
+  //    in the renderers, exactly like the Tank report). ──
+  if (s.closing.referenceDocs.enabled) {
+    out.push({ key: "referenceDocs", num: m(), title: RLA_BODY_TITLES.referenceDocs, level: 0 });
+  }
+  if (s.closing.scopeOfWork.enabled) {
+    out.push({ key: "scopeOfWork", num: m(), title: RLA_BODY_TITLES.scopeOfWork, level: 0 });
+  }
+  if (s.closing.equipmentUsed.enabled) {
+    out.push({ key: "equipmentUsed", num: m(), title: RLA_BODY_TITLES.equipmentUsed, level: 0 });
+  }
+  if (s.closing.calibrationStandards.enabled) {
+    out.push({ key: "calibrationStandards", num: m(), title: RLA_BODY_TITLES.calibrationStandards, level: 0 });
+  }
+  if (s.closing.personnel.length >= 0) {
+    out.push({ key: "personnel", num: m(), title: RLA_BODY_TITLES.personnel, level: 0 });
+  }
+  // ── Certificates — the RLA Tank three-section presentation (API 570
+  //    replacing API 653): the sections print when at least one certificate
+  //    file is stored; empty categories print their heading + inline note,
+  //    and every certificate renders in the shared fixed half-page slot,
+  //    at most two per page. ──
   if (s.certificates.length > 0) {
-    out.push({ key: "certificates", num: m(), title: RLA_BODY_TITLES.certificates, level: 0 });
+    out.push({ key: "certApi570", num: m(), title: RLA_BODY_TITLES.certApi570, level: 0 });
+    out.push({ key: "certNdt", num: m(), title: RLA_BODY_TITLES.certNdt, level: 0 });
+    out.push({ key: "certInstrument", num: m(), title: RLA_BODY_TITLES.certInstrument, level: 0 });
   }
   return out;
 }

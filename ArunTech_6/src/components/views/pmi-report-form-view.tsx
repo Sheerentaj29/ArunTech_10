@@ -41,6 +41,7 @@ import {
   Minus,
   Plus,
   FileUp,
+  Trash2,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -340,6 +341,17 @@ export function PmiReportFormView() {
     setForm((f) => ({ ...f, groups: [...f.groups, newPmiGroup()] }));
   }, []);
 
+  /** Remove Table — deletes ONE additional table (index > 0) that the user
+      no longer needs. The FIRST table can never be removed — exactly one
+      table always remains, per the client's one-default-table layout. */
+  const removeTable = useCallback((groupKey: PmiGroupKey) => {
+    setForm((f) => {
+      const idx = f.groups.findIndex((g) => g.key === groupKey);
+      if (idx <= 0) return f; // not found, or the first (default) table
+      return { ...f, groups: f.groups.filter((g) => g.key !== groupKey) };
+    });
+  }, []);
+
   /** × on the Heat Number / Description column header — hides the column
       from this table only (display-only; the stored values are kept). */
   const removeExtraColumn = useCallback((groupKey: PmiGroupKey, column: PmiHideableColumn) => {
@@ -399,9 +411,19 @@ export function PmiReportFormView() {
         ? PMI_GROUP_LABELS.bearing
         : g.location.trim() !== ""
           ? `Location: ${g.location.trim()}`
-          : `Table ${index + 1}${g.key === "workshop" ? " (Work Shop)" : ""}`,
+          : `Table ${index + 1}`,
     [],
   );
+
+  // Keep the Excel-import target pointing at a table that actually exists —
+  // a removed table, or a legacy report whose first table isn't the default
+  // key, would otherwise leave the picker blank and route imported rows
+  // nowhere.
+  useEffect(() => {
+    if (form.groups.length > 0 && !form.groups.some((g) => g.key === excelTargetGroup)) {
+      setExcelTargetGroup(form.groups[0].key);
+    }
+  }, [form.groups, excelTargetGroup]);
 
   /** The explicit REPLACE action — the only way imported rows enter the
       tables, so a new upload can never silently duplicate the previous
@@ -1040,7 +1062,8 @@ export function PmiReportFormView() {
             </div>
           )}
 
-          {/* ═══ PAGE 2 — Excel import + the THREE Alloy Content groups ═══ */}
+          {/* ═══ PAGE 2 — Excel import + the Alloy Content tables (one by
+              default, every further table added with Add Table) ═══ */}
           {page === 2 && (
             <div className="pt-5" style={{ marginTop: "10pt" }}>
               {/* ── Import toolbar: Upload Excel with a target-group picker
@@ -1126,22 +1149,26 @@ export function PmiReportFormView() {
                 </div>
               )}
 
-              {/* ── THE ALLOY CONTENT TABLES — three fixed tables to start
-                  (Location tables + Bearing) plus every table the user adds
-                  with Add Table. Each is an INDEPENDENT section: its own
-                  editable Location box (location tables), exactly ONE
-                  column header, its own rows and Add Row control, and its
-                  own removable columns. Rendered via FUNCTION CALLS
-                  (alloyContentTable(group)) so no input is ever remounted
-                  while typing. ── */}
+              {/* ── THE ALLOY CONTENT TABLES — exactly ONE table by default
+                  (rebuild #5, client request: no automatic Bearing or other
+                  extra tables) plus every table the user adds with Add
+                  Table. Each is an INDEPENDENT section: its own editable
+                  Location box (location tables), exactly ONE column header,
+                  its own rows and Add Row control, and its own removable
+                  columns. Every table after the first carries a Remove
+                  Table control — the first (default) table always remains.
+                  Rendered via FUNCTION CALLS (alloyContentTable(group)) so
+                  no input is ever remounted while typing. ── */}
               {form.groups.map((group, gi) => {
                 const removedElements = pmiGroupElements(group.key).filter((el) => !group.activeElements.includes(el));
                 const hiddenExtra = group.hiddenColumns;
                 const nothingRemoved = removedElements.length === 0 && hiddenExtra.length === 0;
+                const removable = gi > 0;
                 return (
                   <div key={group.key} className="mt-7 first:mt-2">
                     {/* The Location line — an editable box above each
-                        location-based table; nothing is hardcoded. */}
+                        location-based table; nothing is hardcoded. Additional
+                        tables carry their Remove Table control on the right. */}
                     {isPmiLocationGroup(group.key) ? (
                       <div className="mb-2 flex flex-wrap items-center gap-2">
                         <span className="font-bold text-black" style={{ fontSize: "12pt" }}>Location:</span>
@@ -1152,11 +1179,33 @@ export function PmiReportFormView() {
                           aria-label={`Location of ${groupDisplayLabel(group, gi)}`}
                           onChange={(e) => updateGroupLocation(group.key, e.target.value)}
                         />
+                        {removable && (
+                          <Button
+                            variant="outline"
+                            className="ml-auto h-8 border-red-400 text-red-600 hover:bg-red-50"
+                            title="Remove this table (the first table always remains)"
+                            onClick={() => removeTable(group.key)}
+                          >
+                            <Trash2 className="mr-1.5 h-4 w-4" /> Remove Table
+                          </Button>
+                        )}
                       </div>
                     ) : (
-                      <p className="mb-2 text-center font-bold text-black" style={{ fontSize: "12pt" }}>
-                        {group.label}
-                      </p>
+                      <div className="mb-2 flex items-center gap-2">
+                        <p className="flex-1 text-center font-bold text-black" style={{ fontSize: "12pt" }}>
+                          {group.label}
+                        </p>
+                        {removable && (
+                          <Button
+                            variant="outline"
+                            className="h-8 shrink-0 border-red-400 text-red-600 hover:bg-red-50"
+                            title="Remove this table (the first table always remains)"
+                            onClick={() => removeTable(group.key)}
+                          >
+                            <Trash2 className="mr-1.5 h-4 w-4" /> Remove Table
+                          </Button>
+                        )}
+                      </div>
                     )}
                     {alloyContentTable(group)}
                     {/* Add Row — directly below its table, adds one empty

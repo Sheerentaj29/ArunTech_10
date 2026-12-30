@@ -2580,20 +2580,26 @@ export function RlaReportFormView() {
   // way they never reach the PDF or the TOC.
   const enabledDrawings = state.drawings.filter((d) => d.enabled);
   const wizardPages = rlaWizardPages(enabledDrawings.length);
-  const drawingStart = 3;
+  // RLA Tank main-step order: Cover (1) · ToC (2) · API 570 Certification
+  // (3) · Result & Summary (4) · Drawing pages (5…) · Equipment Technical
+  // Data · Site Observation · the four piping pages · Remanent Life
+  // Calculation · Inspection Photographs · Closing Sections · Certificates.
+  const apiCertStep = 3;
+  const resultStep = 4;
+  const drawingStart = 5;
   const techDataStep = drawingStart + enabledDrawings.length;
   const siteObsStep = techDataStep + 1;
-  const resultStep = siteObsStep + 1;
   // ── Piping pages (client workbook) — in the exact section order: after
-  //    Result & Summary (Observation and Summary), before the vessel
+  //    Equipment Technical Data / Site Observation, before the vessel
   //    Remanent Life Calculation page. ──
-  const pipeSizesStep = resultStep + 1;
+  const pipeSizesStep = siteObsStep + 1;
   const rlStep = pipeSizesStep + 1;
   const damageStep = rlStep + 1;
   const corrodedStep = damageStep + 1;
   const calcStep = corrodedStep + 1;
   const photosStep = calcStep + 1;
-  const certificatesStep = photosStep + 1;
+  const closingStep = photosStep + 1;
+  const certificatesStep = closingStep + 1;
   // The numbered section plan — the SAME builder the PDF and the Word
   // export use, so the editor headings, the index and the printed report
   // always carry the same numbers. Plain computation (NOT useMemo) — these
@@ -2629,6 +2635,48 @@ export function RlaReportFormView() {
   // panel. Removing a section never touches its saved data, so restoring
   // brings back exactly what was typed.
   const removedSections: Array<{ key: string; label: string; restore: () => void }> = [];
+  if (!state.apiCert.enabled) {
+    removedSections.push({
+      key: "apiCert",
+      label: RLA_BODY_TITLES.apiCert,
+      restore: () => setState((s) => ({ ...s, apiCert: { ...s.apiCert, enabled: true } })),
+    });
+  }
+  if (state.apiCert.enabled && !state.inspectionStatus.enabled) {
+    removedSections.push({
+      key: "inspectionStatus",
+      label: RLA_BODY_TITLES.inspectionStatus,
+      restore: () => setState((s) => ({ ...s, inspectionStatus: { ...s.inspectionStatus, enabled: true } })),
+    });
+  }
+  if (!state.closing.referenceDocs.enabled) {
+    removedSections.push({
+      key: "referenceDocs",
+      label: RLA_BODY_TITLES.referenceDocs,
+      restore: () => setState((s) => ({ ...s, closing: { ...s.closing, referenceDocs: { ...s.closing.referenceDocs, enabled: true } } })),
+    });
+  }
+  if (!state.closing.scopeOfWork.enabled) {
+    removedSections.push({
+      key: "scopeOfWork",
+      label: RLA_BODY_TITLES.scopeOfWork,
+      restore: () => setState((s) => ({ ...s, closing: { ...s.closing, scopeOfWork: { ...s.closing.scopeOfWork, enabled: true } } })),
+    });
+  }
+  if (!state.closing.equipmentUsed.enabled) {
+    removedSections.push({
+      key: "equipmentUsed",
+      label: RLA_BODY_TITLES.equipmentUsed,
+      restore: () => setState((s) => ({ ...s, closing: { ...s.closing, equipmentUsed: { ...s.closing.equipmentUsed, enabled: true } } })),
+    });
+  }
+  if (!state.closing.calibrationStandards.enabled) {
+    removedSections.push({
+      key: "calibrationStandards",
+      label: RLA_BODY_TITLES.calibrationStandards,
+      restore: () => setState((s) => ({ ...s, closing: { ...s.closing, calibrationStandards: { ...s.closing.calibrationStandards, enabled: true } } })),
+    });
+  }
   if (!state.result.enabled) {
     removedSections.push({
       key: "result",
@@ -2857,14 +2905,16 @@ export function RlaReportFormView() {
       {/* ═══ PAGE 1 — COVER ═══ */}
       {currentStep === 1 && (
       <>
-      {/* ── First-page caption lines — printed ABOVE the equipment image ── */}
+      {/* ── First-page title boxes + reference-diagram layout (RLA Tank
+             cover structure): two bordered rich-text boxes above the
+             equipment image and the LANDSCAPE/PORTRAIT container toggle. ── */}
       <Card>
         <CardHeader>
-          <CardTitle>First-Page Captions (printed above the equipment image)</CardTitle>
+          <CardTitle>First-Page Title Boxes &amp; Reference Diagram</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="space-y-1.5">
-            <Label className="text-xs">Caption line 1 — Equipment Name</Label>
+            <Label className="text-xs">Box 1 — Equipment Name</Label>
             {editable ? (
               <RichTextArea value={state.frontCaption1.value} rows={2}
                 placeholder="Equipment Name — bold, italic, colour, gold highlighting and alignment all supported"
@@ -2876,10 +2926,10 @@ export function RlaReportFormView() {
             )}
           </div>
           <div className="space-y-1.5">
-            <Label className="text-xs">Caption line 2 — equipment description / title</Label>
+            <Label className="text-xs">Box 2 — Equipment Description / Title</Label>
             {editable ? (
               <RichTextArea value={state.frontCaption2.value} rows={2}
-                placeholder="Additional equipment description / title — formatted independently of line 1"
+                placeholder="Additional equipment description / title — formatted independently of Box 1"
                 onChange={(v) => setState((st) => ({ ...st, frontCaption2: { ...st.frontCaption2, value: v } }))} />
             ) : (
               <div className="min-h-[44px] whitespace-pre-wrap rounded-md border bg-zinc-50 px-3 py-2 text-sm">
@@ -2887,9 +2937,36 @@ export function RlaReportFormView() {
               </div>
             )}
           </div>
+          {/* Reference diagram image layout — the fixed standard container
+              the primary photo is aspect-fit inside on the cover. */}
+          <div className="space-y-1.5">
+            <Label className="text-xs">Reference diagram image layout</Label>
+            <div className="flex gap-2">
+              {(["LANDSCAPE", "PORTRAIT"] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  disabled={!editable}
+                  onClick={() => setState((st) => ({ ...st, mainImageLayout: mode }))}
+                  className={`rounded-md border px-3 py-1.5 text-xs font-semibold capitalize transition-colors ${
+                    state.mainImageLayout === mode
+                      ? "border-amber-500 bg-amber-50 text-amber-800"
+                      : "border-zinc-300 bg-white text-zinc-600 hover:border-amber-300"
+                  } ${!editable ? "pointer-events-none opacity-60" : ""}`}
+                >
+                  {mode}
+                </button>
+              ))}
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              The primary inspection photo is aspect-fit inside the selected standard container
+              (Landscape spans the page width; Portrait is the centred A4-proportioned column) —
+              never stretched or cropped.
+            </p>
+          </div>
           <p className="text-xs text-muted-foreground">
-            The first page prints ONLY the header, these two caption lines, the equipment image
-            and the footer — no client/report details table and no sign-off boxes.
+            The first page prints the header, the two bordered title boxes, the equipment image
+            and the sign-off band.
           </p>
         </CardContent>
       </Card>
@@ -3386,7 +3463,452 @@ export function RlaReportFormView() {
       </>
       )}
 
-      {/* ═══ RESULT & SUMMARY PAGE (4 Result · 5 Observation and Summary · 6 Remanent Life Summary) ═══ */}
+      {/* ═══ 1. API 570 SUITABILITY FOR CONTINUED SERVICE CERTIFICATION +
+             1.1 INSPECTION STATUS AND INSPECTOR SIGNATURE ═══
+          The RLA Tank front certification section with the piping standard:
+          the formal "To whom so ever it may concern" letter (Date of
+          Certification, the locked information fields plus user-added
+          fields, the free rich-text certification body), then the status
+          statement, the Particulars/Details table and the inspector
+          signature/stamp area. */}
+      {currentStep === apiCertStep && (
+      <>
+      {state.apiCert.enabled ? (
+        <Card>
+          <CardHeader className="!flex flex-row items-center justify-between gap-2">
+            <CardTitle>{numbered("apiCert", RLA_BODY_TITLES.apiCert)}</CardTitle>
+            <RemoveSectionButton
+              label={RLA_BODY_TITLES.apiCert}
+              onClick={() => setState((s) => ({ ...s, apiCert: { ...s.apiCert, enabled: false } }))}
+            />
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <p className="text-sm font-semibold">To whom so ever it may concern</p>
+            <div className="max-w-xs space-y-1">
+              <Label className="text-xs">Date of Certification</Label>
+              <Input
+                type="date"
+                value={state.apiCert.dateOfCertification}
+                onChange={(e) => setState((s) => ({ ...s, apiCert: { ...s.apiCert, dateOfCertification: e.target.value } }))}
+                disabled={!editable}
+                className="text-sm"
+              />
+            </div>
+            {/* Information fields — the locked template labels (always
+                printed) plus user-added rows. */}
+            <div className="overflow-x-auto rounded-md border">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b bg-zinc-50 text-left text-xs uppercase tracking-wide text-zinc-500">
+                    <th className="w-10 px-2 py-2">#</th>
+                    <th className="w-[38%] px-2 py-2">Field</th>
+                    <th className="px-2 py-2">Value</th>
+                    <th className="w-24 px-2 py-2 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {state.apiCert.infoFields.map((f, i) => (
+                    <tr key={f.id} className="border-b last:border-0">
+                      <td className="px-2 py-1.5 text-xs text-zinc-400">{i + 1}</td>
+                      <td className="px-2 py-1.5">
+                        {f.locked ? (
+                          <span className="font-medium">{f.label}</span>
+                        ) : (
+                          <Input
+                            value={f.label}
+                            placeholder="Field label"
+                            disabled={!editable}
+                            className="text-sm"
+                            onChange={(e) =>
+                              setState((s) => ({
+                                ...s,
+                                apiCert: {
+                                  ...s.apiCert,
+                                  infoFields: s.apiCert.infoFields.map((x) =>
+                                    x.id === f.id ? { ...x, label: e.target.value } : x,
+                                  ),
+                                },
+                              }))
+                            }
+                          />
+                        )}
+                      </td>
+                      <td className="px-2 py-1.5">
+                        <Input
+                          value={f.value}
+                          placeholder="Value"
+                          disabled={!editable}
+                          className="text-sm"
+                          onChange={(e) =>
+                            setState((s) => ({
+                              ...s,
+                              apiCert: {
+                                ...s.apiCert,
+                                infoFields: s.apiCert.infoFields.map((x) =>
+                                  x.id === f.id ? { ...x, value: e.target.value } : x,
+                                ),
+                              },
+                            }))
+                          }
+                        />
+                      </td>
+                      <td className="px-2 py-1.5">
+                        {f.locked ? (
+                          <span className="text-[10px] uppercase text-zinc-400">Fixed</span>
+                        ) : (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 w-7 p-0 text-zinc-500 hover:text-red-600"
+                            title="Delete field"
+                            disabled={!editable}
+                            onClick={() =>
+                              setState((s) => ({
+                                ...s,
+                                apiCert: {
+                                  ...s.apiCert,
+                                  infoFields: s.apiCert.infoFields.filter((x) => x.id !== f.id),
+                                },
+                              }))
+                            }
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {editable ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  setState((s) => ({
+                    ...s,
+                    apiCert: {
+                      ...s.apiCert,
+                      infoFields: [
+                        ...s.apiCert.infoFields,
+                        { id: `info-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, label: "", value: "", locked: false },
+                      ],
+                    },
+                  }))
+                }
+              >
+                <Plus className="mr-1 h-3.5 w-3.5" /> Add Field
+              </Button>
+            ) : null}
+            <div className="space-y-1">
+              <Label className="text-xs">Certification content</Label>
+              {editable ? (
+                <RichTextArea
+                  value={state.apiCert.body.value}
+                  onChange={(v) => setState((s) => ({ ...s, apiCert: { ...s.apiCert, body: { ...s.apiCert.body, value: v } } }))}
+                  rows={16}
+                  defaultJustify={false}
+                  placeholder={"This is to certify that the piping system has been inspected in accordance with API 570…"}
+                />
+              ) : (
+                <div className="min-h-[120px] whitespace-pre-wrap rounded-md border bg-zinc-50 px-3 py-2 text-sm">
+                  <RichTextDisplay value={state.apiCert.body.value} />
+                </div>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {/* 1.1 Inspection Status and Inspector Signature */}
+      {state.apiCert.enabled && state.inspectionStatus.enabled ? (
+        <Card>
+          <CardHeader className="!flex flex-row items-center justify-between gap-2">
+            <CardTitle>{numbered("inspectionStatus", RLA_BODY_TITLES.inspectionStatus)}</CardTitle>
+            <RemoveSectionButton
+              label={RLA_BODY_TITLES.inspectionStatus}
+              onClick={() => setState((s) => ({ ...s, inspectionStatus: { ...s.inspectionStatus, enabled: false } }))}
+            />
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="space-y-1">
+              <Label className="text-xs">Status statement</Label>
+              {editable ? (
+                <RichTextArea
+                  value={state.inspectionStatus.statement.value}
+                  onChange={(v) => setState((s) => ({ ...s, inspectionStatus: { ...s.inspectionStatus, statement: { ...s.inspectionStatus.statement, value: v } } }))}
+                  rows={2}
+                  defaultJustify={false}
+                  placeholder="Status recorded after the inspection…"
+                />
+              ) : (
+                <div className="min-h-[60px] whitespace-pre-wrap rounded-md border bg-zinc-50 px-3 py-2 text-sm">
+                  <RichTextDisplay value={state.inspectionStatus.statement.value} />
+                </div>
+              )}
+            </div>
+            {/* Particulars / Details table — locked rows + user rows. */}
+            <div className="overflow-x-auto rounded-md border">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b bg-zinc-50 text-left text-xs uppercase tracking-wide text-zinc-500">
+                    <th className="w-[42%] px-2 py-2">Particulars</th>
+                    <th className="px-2 py-2">Details</th>
+                    <th className="w-16 px-2 py-2 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {state.inspectionStatus.rows.map((r) => (
+                    <tr key={r.id} className="border-b last:border-0">
+                      <td className="px-2 py-1.5">
+                        {r.locked ? (
+                          <span className="font-medium">{r.particulars}</span>
+                        ) : (
+                          <Input
+                            value={r.particulars}
+                            placeholder="Particulars"
+                            disabled={!editable}
+                            className="text-sm"
+                            onChange={(e) =>
+                              setState((s) => ({
+                                ...s,
+                                inspectionStatus: {
+                                  ...s.inspectionStatus,
+                                  rows: s.inspectionStatus.rows.map((x) =>
+                                    x.id === r.id ? { ...x, particulars: e.target.value } : x,
+                                  ),
+                                },
+                              }))
+                            }
+                          />
+                        )}
+                      </td>
+                      <td className="px-2 py-1.5">
+                        <Input
+                          value={r.details}
+                          placeholder="Details"
+                          disabled={!editable}
+                          className="text-sm"
+                          onChange={(e) =>
+                            setState((s) => ({
+                              ...s,
+                              inspectionStatus: {
+                                ...s.inspectionStatus,
+                                rows: s.inspectionStatus.rows.map((x) =>
+                                  x.id === r.id ? { ...x, details: e.target.value } : x,
+                                ),
+                              },
+                            }))
+                          }
+                        />
+                      </td>
+                      <td className="px-2 py-1.5">
+                        {r.locked ? (
+                          <span className="text-[10px] uppercase text-zinc-400">Fixed</span>
+                        ) : (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 w-7 p-0 text-zinc-500 hover:text-red-600"
+                            title="Delete row"
+                            disabled={!editable}
+                            onClick={() =>
+                              setState((s) => ({
+                                ...s,
+                                inspectionStatus: {
+                                  ...s.inspectionStatus,
+                                  rows: s.inspectionStatus.rows.filter((x) => x.id !== r.id),
+                                },
+                              }))
+                            }
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {editable ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  setState((s) => ({
+                    ...s,
+                    inspectionStatus: {
+                      ...s.inspectionStatus,
+                      rows: [
+                        ...s.inspectionStatus.rows,
+                        { id: `stat-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, particulars: "", details: "", locked: false },
+                      ],
+                    },
+                  }))
+                }
+              >
+                <Plus className="mr-1 h-3.5 w-3.5" /> Add Row
+              </Button>
+            ) : null}
+            {/* Inspector signature — typeable details + signature/stamp
+                uploads with proportional scale sliders. */}
+            <div className="space-y-3 rounded-md border p-3">
+              <h4 className="text-sm font-semibold">Inspector Signature</h4>
+              <div className="grid gap-3 md:grid-cols-3">
+                <div className="space-y-1">
+                  <Label className="text-xs">Inspector Name</Label>
+                  <Input
+                    value={state.inspectionStatus.signature.inspectorName}
+                    placeholder="Inspector name"
+                    disabled={!editable}
+                    className="text-sm"
+                    onChange={(e) =>
+                      setState((s) => ({
+                        ...s,
+                        inspectionStatus: {
+                          ...s.inspectionStatus,
+                          signature: { ...s.inspectionStatus.signature, inspectorName: e.target.value },
+                        },
+                      }))
+                    }
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Designation</Label>
+                  <Input
+                    value={state.inspectionStatus.signature.designation}
+                    placeholder="e.g. Senior Inspector"
+                    disabled={!editable}
+                    className="text-sm"
+                    onChange={(e) =>
+                      setState((s) => ({
+                        ...s,
+                        inspectionStatus: {
+                          ...s.inspectionStatus,
+                          signature: { ...s.inspectionStatus.signature, designation: e.target.value },
+                        },
+                      }))
+                    }
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Certificate No.</Label>
+                  <Input
+                    value={state.inspectionStatus.signature.certificateNumber}
+                    placeholder="e.g. ASNT-12345"
+                    disabled={!editable}
+                    className="text-sm"
+                    onChange={(e) =>
+                      setState((s) => ({
+                        ...s,
+                        inspectionStatus: {
+                          ...s.inspectionStatus,
+                          signature: { ...s.inspectionStatus.signature, certificateNumber: e.target.value },
+                        },
+                      }))
+                    }
+                  />
+                </div>
+              </div>
+              <div className="grid gap-4 md:grid-cols-2">
+                {([
+                  { kind: "cert-sig" as const, label: "Signature", path: state.inspectionStatus.signature.signaturePath, scale: state.inspectionStatus.signature.sigScale, scaleKey: "sigScale" as const },
+                  { kind: "cert-stamp" as const, label: "Stamp", path: state.inspectionStatus.signature.stampPath, scale: state.inspectionStatus.signature.stampScale, scaleKey: "stampScale" as const },
+                ]).map((slot) => (
+                  <div key={slot.kind} className="space-y-2 rounded-md border p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <Label className="text-xs font-semibold">{slot.label}</Label>
+                      <label
+                        className={`shrink-0 cursor-pointer rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100 ${!editable ? "pointer-events-none opacity-50" : ""}`}
+                        title={`Upload the inspector ${slot.label.toLowerCase()}`}
+                        tabIndex={0}
+                        onPaste={(e) => {
+                          if (!editable || uploading === slot.kind) return;
+                          const files = extractUploadableFiles(e.clipboardData);
+                          if (!files.length) return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          const f = files[0];
+                          if (f) void uploadImage(slot.kind, f);
+                        }}
+                      >
+                        {uploading === slot.kind ? "Uploading…" : slot.path ? "Replace" : `Upload ${slot.label}`}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) void uploadImage(slot.kind, f);
+                            e.currentTarget.value = "";
+                          }}
+                        />
+                      </label>
+                    </div>
+                    {slot.path && report ? (
+                      <div className="relative flex h-24 items-center justify-center overflow-hidden rounded border bg-white">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={`/api/rla/${report.id}/upload?kind=${slot.kind}&v=${imgBust}`}
+                          alt={`Inspector ${slot.label.toLowerCase()}`}
+                          className="max-h-full max-w-full object-contain"
+                        />
+                        <button
+                          type="button"
+                          title={`Remove ${slot.label.toLowerCase()}`}
+                          className="absolute right-1 top-1 rounded-full bg-white/90 p-1 text-zinc-600 shadow hover:text-red-600"
+                          disabled={!editable || uploading === slot.kind}
+                          onClick={() => void removeImage(slot.kind)}
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex h-24 items-center justify-center rounded border border-dashed text-xs text-zinc-400">
+                        No {slot.label.toLowerCase()} uploaded
+                      </div>
+                    )}
+                    <div className="space-y-1">
+                      <Label className="text-xs">{slot.label} scale: {Math.round(slot.scale * 100)}%</Label>
+                      <input
+                        type="range"
+                        min={30}
+                        max={160}
+                        step={5}
+                        value={Math.round(slot.scale * 100)}
+                        disabled={!editable}
+                        className="w-full accent-amber-600"
+                        onChange={(e) => {
+                          const pct = Number(e.target.value) / 100;
+                          setState((s) => ({
+                            ...s,
+                            inspectionStatus: {
+                              ...s.inspectionStatus,
+                              signature: { ...s.inspectionStatus.signature, [slot.scaleKey]: pct },
+                            },
+                          }));
+                        }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      ) : null}
+      </>
+      )}
+
+      {/* ═══ RESULT & SUMMARY PAGE (2 Result and Conclusion · 3 Observation
+          and Summary · Remnant Life Summary heading — RLA Tank order: the
+          findings follow the API 570 certification) ═══ */}
       {currentStep === resultStep && (
       <>
       {/* Result — large rich-text area with the shared formatting toolbar */}
@@ -4642,6 +5164,326 @@ export function RlaReportFormView() {
         </Card>
       ) : null}
 
+      {/* ═══ CLOSING SECTIONS (the RLA Tank final pages) ═══
+          Reference Documents (Sl.No. table) · Scope of Work · Equipment
+          Used · Calibration Standards (rich text each) · Personnel
+          Qualification and Certification (table) — printed after
+          Inspection Photographs and before the certificates, exactly as
+          the Tank RLA report's final sections. */}
+      {currentStep === closingStep ? (
+        <div className="space-y-4">
+          {state.closing.referenceDocs.enabled ? (
+            <Card>
+              <CardHeader className="!flex flex-row items-center justify-between gap-2">
+                <CardTitle>{numbered("referenceDocs", RLA_BODY_TITLES.referenceDocs)}</CardTitle>
+                <RemoveSectionButton
+                  label={RLA_BODY_TITLES.referenceDocs}
+                  onClick={() =>
+                    setState((s) => ({ ...s, closing: { ...s.closing, referenceDocs: { ...s.closing.referenceDocs, enabled: false } } }))
+                  }
+                />
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className="overflow-x-auto rounded-md border">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b bg-zinc-50 text-left text-xs uppercase tracking-wide text-zinc-500">
+                        <th className="w-14 px-2 py-2">Sl.No.</th>
+                        <th className="px-2 py-2">Reference Document</th>
+                        <th className="w-16 px-2 py-2 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {state.closing.referenceDocs.rows.map((r, i) => (
+                        <tr key={r.id} className={`border-b last:border-0 ${r.deleted ? "opacity-40" : ""}`}>
+                          <td className="px-2 py-1.5 text-xs text-zinc-500">{i + 1}</td>
+                          <td className="px-2 py-1.5">
+                            <Input
+                              value={r.text}
+                              placeholder="e.g. API 570 — Piping Inspection"
+                              disabled={!editable || r.deleted}
+                              className="text-sm"
+                              onChange={(e) =>
+                                setState((s) => ({
+                                  ...s,
+                                  closing: {
+                                    ...s.closing,
+                                    referenceDocs: {
+                                      ...s.closing.referenceDocs,
+                                      rows: s.closing.referenceDocs.rows.map((x) =>
+                                        x.id === r.id ? { ...x, text: e.target.value } : x,
+                                      ),
+                                    },
+                                  },
+                                }))
+                              }
+                            />
+                          </td>
+                          <td className="px-2 py-1.5 text-right">
+                            {r.deleted ? (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                className="h-7 px-2 text-[11px] text-blue-600"
+                                title="Restore row"
+                                disabled={!editable}
+                                onClick={() =>
+                                  setState((s) => ({
+                                    ...s,
+                                    closing: {
+                                      ...s.closing,
+                                      referenceDocs: {
+                                        ...s.closing.referenceDocs,
+                                        rows: s.closing.referenceDocs.rows.map((x) =>
+                                          x.id === r.id ? { ...x, deleted: undefined } : x,
+                                        ),
+                                      },
+                                    },
+                                  }))
+                                }
+                              >
+                                Restore
+                              </Button>
+                            ) : (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                className="h-7 w-7 p-0 text-zinc-500 hover:text-red-600"
+                                title="Delete row"
+                                disabled={!editable}
+                                onClick={() =>
+                                  setState((s) => ({
+                                    ...s,
+                                    closing: {
+                                      ...s.closing,
+                                      referenceDocs: {
+                                        ...s.closing.referenceDocs,
+                                        rows: s.closing.referenceDocs.rows.map((x) =>
+                                          x.id === r.id ? { ...x, deleted: true } : x,
+                                        ),
+                                      },
+                                    },
+                                  }))
+                                }
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {editable ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      setState((s) => ({
+                        ...s,
+                        closing: {
+                          ...s.closing,
+                          referenceDocs: {
+                            ...s.closing.referenceDocs,
+                            rows: [
+                              ...s.closing.referenceDocs.rows,
+                              { id: `ref-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, text: "" },
+                            ],
+                          },
+                        },
+                      }))
+                    }
+                  >
+                    <Plus className="mr-1 h-3.5 w-3.5" /> Add Reference Document
+                  </Button>
+                ) : null}
+              </CardContent>
+            </Card>
+          ) : null}
+
+          {([
+            {
+              key: "scopeOfWork" as const,
+              title: RLA_BODY_TITLES.scopeOfWork,
+              note: "No scope of work has been entered for this section.",
+            },
+            {
+              key: "equipmentUsed" as const,
+              title: RLA_BODY_TITLES.equipmentUsed,
+              note: "No equipment details have been entered for this section.",
+            },
+            {
+              key: "calibrationStandards" as const,
+              title: RLA_BODY_TITLES.calibrationStandards,
+              note: "No calibration standards have been entered for this section.",
+            },
+          ]).map((sec) =>
+            state.closing[sec.key].enabled ? (
+              <Card key={sec.key}>
+                <CardHeader className="!flex flex-row items-center justify-between gap-2">
+                  <CardTitle>{numbered(sec.key, sec.title)}</CardTitle>
+                  <RemoveSectionButton
+                    label={sec.title}
+                    onClick={() =>
+                      setState((s) => ({ ...s, closing: { ...s.closing, [sec.key]: { ...s.closing[sec.key], enabled: false } } }))
+                    }
+                  />
+                </CardHeader>
+                <CardContent>
+                  {editable ? (
+                    <RichTextArea
+                      value={state.closing[sec.key].value}
+                      onChange={(v) =>
+                        setState((s) => ({ ...s, closing: { ...s.closing, [sec.key]: { ...s.closing[sec.key], value: v } } }))
+                      }
+                      rows={7}
+                      defaultJustify
+                      placeholder={`Type the ${sec.title.toLowerCase()} here — same formatting toolbar as the other reports`}
+                    />
+                  ) : (
+                    <div className="min-h-[100px] whitespace-pre-wrap rounded-md border bg-zinc-50 px-3 py-2 text-sm">
+                      <RichTextDisplay value={state.closing[sec.key].value} defaultJustify />
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            ) : null,
+          )}
+
+          {/* Personnel Qualification and Certification — structured table */}
+          <Card>
+            <CardHeader>
+              <CardTitle>{numbered("personnel", RLA_BODY_TITLES.personnel)}</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="overflow-x-auto rounded-md border">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b bg-zinc-50 text-left text-xs uppercase tracking-wide text-zinc-500">
+                      <th className="w-14 px-2 py-2">Sl.No.</th>
+                      <th className="px-2 py-2">Name</th>
+                      <th className="px-2 py-2">Position</th>
+                      <th className="px-2 py-2">Qualification</th>
+                      <th className="w-16 px-2 py-2 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {state.closing.personnel.map((p, i) => (
+                      <tr key={p.id} className="border-b last:border-0">
+                        <td className="px-2 py-1.5 text-xs text-zinc-500">{i + 1}</td>
+                        <td className="px-2 py-1.5">
+                          <Input
+                            value={p.name}
+                            placeholder="Name"
+                            disabled={!editable}
+                            className="text-sm"
+                            onChange={(e) =>
+                              setState((s) => ({
+                                ...s,
+                                closing: {
+                                  ...s.closing,
+                                  personnel: s.closing.personnel.map((x) =>
+                                    x.id === p.id ? { ...x, name: e.target.value } : x,
+                                  ),
+                                },
+                              }))
+                            }
+                          />
+                        </td>
+                        <td className="px-2 py-1.5">
+                          <Input
+                            value={p.position}
+                            placeholder="Position"
+                            disabled={!editable}
+                            className="text-sm"
+                            onChange={(e) =>
+                              setState((s) => ({
+                                ...s,
+                                closing: {
+                                  ...s.closing,
+                                  personnel: s.closing.personnel.map((x) =>
+                                    x.id === p.id ? { ...x, position: e.target.value } : x,
+                                  ),
+                                },
+                              }))
+                            }
+                          />
+                        </td>
+                        <td className="px-2 py-1.5">
+                          <Input
+                            value={p.qualification}
+                            placeholder="Qualification"
+                            disabled={!editable}
+                            className="text-sm"
+                            onChange={(e) =>
+                              setState((s) => ({
+                                ...s,
+                                closing: {
+                                  ...s.closing,
+                                  personnel: s.closing.personnel.map((x) =>
+                                    x.id === p.id ? { ...x, qualification: e.target.value } : x,
+                                  ),
+                                },
+                              }))
+                            }
+                          />
+                        </td>
+                        <td className="px-2 py-1.5 text-right">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 w-7 p-0 text-zinc-500 hover:text-red-600"
+                            title="Delete row"
+                            disabled={!editable}
+                            onClick={() =>
+                              setState((s) => ({
+                                ...s,
+                                closing: {
+                                  ...s.closing,
+                                  personnel: s.closing.personnel.filter((x) => x.id !== p.id),
+                                },
+                              }))
+                            }
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {editable ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    setState((s) => ({
+                      ...s,
+                      closing: {
+                        ...s.closing,
+                        personnel: [
+                          ...s.closing.personnel,
+                          { id: `per-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, name: "", position: "", qualification: "" },
+                        ],
+                      },
+                    }))
+                  }
+                >
+                  <Plus className="mr-1 h-3.5 w-3.5" /> Add Personnel
+                </Button>
+              ) : null}
+            </CardContent>
+          </Card>
+        </div>
+      ) : null}
+
       {/* ═══ CERTIFICATES (the RLA Tank-style certificate section) ═══
           The SAME structure and functionality as the Tank RLA report:
           an "Instrument Calibration" upload group (EQUIPMENT) and an
@@ -4666,6 +5508,10 @@ export function RlaReportFormView() {
               key: "PERSONNEL" as const,
               card: "Inspector Certificates",
               groups: [
+                // The RLA Tank slot order: the standard's own inspector
+                // certificate first (API 570 for piping — API 653 in Tank
+                // RLA), then the ASNT NDT certificates.
+                { prefix: "API 570", label: "API 570 Inspector Certificate" },
                 { prefix: "NDT Level 3", label: "NDT Level 3 Certificate (Optional)" },
                 { prefix: "NDT Level 2", label: "NDT Level 2 Certificate" },
               ],
@@ -4684,7 +5530,7 @@ export function RlaReportFormView() {
                     .filter((c) => (c.category === card.key))
                     .filter((c) => (g.prefix
                       ? c.title.startsWith(g.prefix)
-                      : card.key === "EQUIPMENT" || (!c.title.startsWith("NDT Level 3") && !c.title.startsWith("NDT Level 2"))))
+                      : card.key === "EQUIPMENT" || (!c.title.startsWith("API 570") && !c.title.startsWith("NDT Level 3") && !c.title.startsWith("NDT Level 2"))))
                     .sort((a, b) => a.sortOrder - b.sortOrder);
                   return (
                     <div key={g.prefix ?? card.key} className="space-y-3">
